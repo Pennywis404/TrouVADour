@@ -1,0 +1,9 @@
+[project]
+name = "voice-cad"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.12"
+dependencies = [
+    "cadquery>=2.8.0",
+    "mlx-lm>=0.32.0",
+]
