@@ -1,0 +1,189 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Garden</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#dff0ff}</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xdff0ff);
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 200);
+camera.position.set(16, 14, 20);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(devicePixelRatio);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+const sun = new THREE.DirectionalLight(0xfff4e0, 1.3);
+sun.position.set(10, 20, 8);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -15; sun.shadow.camera.right = 15;
+sun.shadow.camera.top = 15; sun.shadow.camera.bottom = -15;
+scene.add(sun);
+
+// Lawn
+const lawn = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), new THREE.MeshStandardMaterial({ color: 0x6fa84a }));
+lawn.rotation.x = -Math.PI / 2;
+lawn.receiveShadow = true;
+scene.add(lawn);
+
+// Stone path: stepping stones along a gentle curve
+const stoneMat = new THREE.MeshStandardMaterial({ color: 0xb8b2a7, roughness: 1 });
+for (let i = 0; i < 12; i++) {
+  const t = i / 11;
+  const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.65, 0.12, 12), stoneMat);
+  stone.position.set(Math.sin(t * Math.PI) * 3 - 1, 0.06, -10 + t * 20);
+  stone.rotation.y = Math.random() * Math.PI;
+  stone.receiveShadow = true;
+  scene.add(stone);
+}
+
+// Picket fence around the lawn
+const fenceMat = new THREE.MeshStandardMaterial({ color: 0xfaf7f0 });
+const fence = new THREE.Group();
+scene.add(fence);
+const HALF = 11.5;
+function fenceSide(length, place) {
+  const n = Math.floor(length / 0.5);
+  for (let i = 0; i <= n; i++) {
+    const picket = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.1, 0.06), fenceMat);
+    picket.castShadow = true;
+    place(picket, -length / 2 + i * (length / n));
+    fence.add(picket);
+  }
+  for (const y of [0.3, 0.8]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(length, 0.08, 0.04), fenceMat);
+    place(rail, 0, y);
+    fence.add(rail);
+  }
+}
+fenceSide(HALF * 2, (m, s, y = 0.55) => m.position.set(s, y, -HALF));
+fenceSide(HALF * 2, (m, s, y = 0.55) => { m.position.set(-HALF, y, s); m.rotation.y = Math.PI / 2; });
+fenceSide(HALF * 2, (m, s, y = 0.55) => { m.position.set(HALF, y, s); m.rotation.y = Math.PI / 2; });
+// front side with a gap for the path
+fenceSide(8, (m, s, y = 0.55) => m.position.set(-7.5 + s, y, HALF));
+fenceSide(8, (m, s, y = 0.55) => m.position.set(7.5 + s, y, HALF));
+
+// Trees: trunk + stacked foliage
+const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4423 });
+const leafMats = [0x2f7d32, 0x3d8b3d, 0x4a9a3a].map(c => new THREE.MeshStandardMaterial({ color: c, flatShading: true }));
+function makeTree(scale = 1, kind = 'round') {
+  const tree = new THREE.Group();
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 2, 8), trunkMat);
+  trunk.position.y = 1;
+  trunk.castShadow = true;
+  tree.add(trunk);
+  if (kind === 'round') {
+    for (let i = 0; i < 3; i++) {
+      const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(1.2 - i * 0.2, 0), leafMats[i]);
+      blob.position.set((i - 1) * 0.4, 2.4 + i * 0.6, (i % 2) * 0.3);
+      blob.castShadow = true;
+      tree.add(blob);
+    }
+  } else {
+    for (let i = 0; i < 3; i++) {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(1.4 - i * 0.35, 1.6, 8), leafMats[i]);
+      cone.position.y = 2.2 + i * 0.9;
+      cone.castShadow = true;
+      tree.add(cone);
+    }
+  }
+  tree.scale.setScalar(scale);
+  return tree;
+}
+const treeSpots = [[-8, -8, 1.2, 'round'], [8, -7, 1, 'pine'], [-9, 4, 0.9, 'pine'], [7.5, 5, 1.1, 'round'], [0, -9, 0.8, 'round']];
+for (const [x, z, s, k] of treeSpots) {
+  const t = makeTree(s, k);
+  t.position.set(x, 0, z);
+  scene.add(t);
+}
+
+// Flower beds: instanced flowers
+const bedMat = new THREE.MeshStandardMaterial({ color: 0x5b3a1e });
+const stemGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.4, 4);
+const headGeo = new THREE.SphereGeometry(0.1, 8, 8);
+const stemMat = new THREE.MeshStandardMaterial({ color: 0x3a7a2a });
+const flowerColors = [0xe63946, 0xffb703, 0xf4a6c1, 0x9b5de5, 0xffffff];
+function flowerBed(x, z, w, d, count) {
+  const bed = new THREE.Mesh(new THREE.BoxGeometry(w, 0.25, d), bedMat);
+  bed.position.set(x, 0.125, z);
+  bed.receiveShadow = true;
+  scene.add(bed);
+  const stems = new THREE.InstancedMesh(stemGeo, stemMat, count);
+  const heads = new THREE.InstancedMesh(headGeo, new THREE.MeshStandardMaterial(), count);
+  const m = new THREE.Matrix4();
+  const c = new THREE.Color();
+  for (let i = 0; i < count; i++) {
+    const px = x + (Math.random() - 0.5) * (w - 0.3);
+    const pz = z + (Math.random() - 0.5) * (d - 0.3);
+    m.makeTranslation(px, 0.45, pz);
+    stems.setMatrixAt(i, m);
+    m.makeTranslation(px, 0.67, pz);
+    heads.setMatrixAt(i, m);
+    heads.setColorAt(i, c.setHex(flowerColors[i % flowerColors.length]));
+  }
+  scene.add(stems, heads);
+}
+flowerBed(-6, -2, 3, 6, 60);
+flowerBed(6, -1, 3, 5, 50);
+flowerBed(-4, 8, 4, 1.5, 30);
+
+// Bench
+const woodMat = new THREE.MeshStandardMaterial({ color: 0x8b5a2b });
+const ironMat = new THREE.MeshStandardMaterial({ color: 0x222222, metalness: 0.6, roughness: 0.4 });
+const bench = new THREE.Group();
+for (let i = 0; i < 4; i++) {
+  const slat = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.06, 0.14), woodMat);
+  slat.position.set(0, 0.55, -0.25 + i * 0.17);
+  bench.add(slat);
+}
+for (let i = 0; i < 3; i++) {
+  const slat = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.14, 0.05), woodMat);
+  slat.position.set(0, 0.75 + i * 0.18, -0.35);
+  bench.add(slat);
+}
+for (const x of [-1.05, 1.05]) {
+  const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.55, 0.6), ironMat);
+  leg.position.set(x, 0.27, 0);
+  bench.add(leg);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.6, 0.06), ironMat);
+  back.position.set(x, 0.85, -0.37);
+  bench.add(back);
+}
+bench.traverse(o => { if (o.isMesh) o.castShadow = true; });
+bench.position.set(4, 0, 7);
+bench.rotation.y = -Math.PI / 6;
+scene.add(bench);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+renderer.setAnimationLoop(() => {
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

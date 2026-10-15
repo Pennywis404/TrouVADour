@@ -1,0 +1,206 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Castle</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#b9d3e8}</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xb9d3e8);
+scene.fog = new THREE.Fog(0xb9d3e8, 60, 140);
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 300);
+camera.position.set(35, 25, 40);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(devicePixelRatio);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 5, 0);
+controls.enableDamping = true;
+
+scene.add(new THREE.HemisphereLight(0xdde8ff, 0x6b5a3a, 0.7));
+const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+sun.position.set(-20, 40, 25);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -40; sun.shadow.camera.right = 40;
+sun.shadow.camera.top = 40; sun.shadow.camera.bottom = -40;
+scene.add(sun);
+
+const stone = new THREE.MeshStandardMaterial({ color: 0x9a948a, roughness: 0.95, flatShading: true });
+const darkStone = new THREE.MeshStandardMaterial({ color: 0x77716a, roughness: 1 });
+const roofMat = new THREE.MeshStandardMaterial({ color: 0x3b4a7a, roughness: 0.7 });
+const woodMat = new THREE.MeshStandardMaterial({ color: 0x5a3b1e });
+
+// Hill
+const hill = new THREE.Mesh(new THREE.CylinderGeometry(32, 40, 2, 48), new THREE.MeshStandardMaterial({ color: 0x6d9b4a }));
+hill.position.y = -1;
+hill.receiveShadow = true;
+scene.add(hill);
+
+// Moat as a ring
+const moat = new THREE.Mesh(new THREE.RingGeometry(18, 21, 64), new THREE.MeshStandardMaterial({ color: 0x3a6ea5, metalness: 0.2, roughness: 0.2 }));
+moat.rotation.x = -Math.PI / 2;
+moat.position.y = 0.02;
+scene.add(moat);
+
+const castle = new THREE.Group();
+scene.add(castle);
+
+const S = 12;        // half-size of the square curtain wall
+const WALL_H = 6;
+const WALL_T = 1.2;
+
+// Crenellations along a wall segment
+function crenellate(length, y, place) {
+  const n = Math.floor(length / 1.2);
+  for (let i = 0; i < n; i += 2) {
+    const merlon = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.9, WALL_T), stone);
+    place(merlon, -length / 2 + 0.6 + i * (length / n), y);
+    merlon.castShadow = true;
+    castle.add(merlon);
+  }
+}
+
+// Four walls (front wall split for the gate)
+function wall(length, x, z, rotY) {
+  const w = new THREE.Mesh(new THREE.BoxGeometry(length, WALL_H, WALL_T), stone);
+  w.position.set(x, WALL_H / 2, z);
+  w.rotation.y = rotY;
+  w.castShadow = true; w.receiveShadow = true;
+  castle.add(w);
+  crenellate(length, WALL_H + 0.45, (m, s, y) => {
+    const dx = Math.cos(rotY) * s, dz = -Math.sin(rotY) * s;
+    m.position.set(x + dx, y, z + dz);
+    m.rotation.y = rotY;
+  });
+}
+wall(2 * S, 0, -S, 0);
+wall(2 * S, -S, 0, Math.PI / 2);
+wall(2 * S, S, 0, Math.PI / 2);
+const sideLen = S - 2.5;
+wall(sideLen, -S + sideLen / 2, S, 0);
+wall(sideLen, S - sideLen / 2, S, 0);
+
+// Round towers at the corners
+function tower(x, z, r = 2.4, h = 10) {
+  const t = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.1, h, 24), stone);
+  body.position.y = h / 2;
+  body.castShadow = true;
+  t.add(body);
+  // ring of merlons
+  const count = 10;
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2;
+    const merlon = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.9, 0.5), stone);
+    merlon.position.set(Math.cos(a) * (r - 0.2), h + 0.45, Math.sin(a) * (r - 0.2));
+    merlon.rotation.y = -a;
+    t.add(merlon);
+  }
+  // conical roof
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(r * 1.15, r * 2, 24), roofMat);
+  roof.position.y = h + 0.9 + r;
+  roof.castShadow = true;
+  t.add(roof);
+  // arrow slits
+  for (let k = 0; k < 4; k++) {
+    const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+    const slit = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.2, 0.2), darkStone);
+    slit.position.set(Math.cos(a) * r * 1.02, h * 0.6, Math.sin(a) * r * 1.02);
+    t.add(slit);
+  }
+  t.position.set(x, 0, z);
+  castle.add(t);
+  return t;
+}
+for (const [x, z] of [[-S, -S], [S, -S], [-S, S], [S, S]]) tower(x, z);
+
+// Gatehouse with arched opening
+const gateW = 5, gateH = 8;
+const gateShape = new THREE.Shape();
+gateShape.moveTo(-gateW / 2, 0);
+gateShape.lineTo(gateW / 2, 0);
+gateShape.lineTo(gateW / 2, gateH);
+gateShape.lineTo(-gateW / 2, gateH);
+gateShape.closePath();
+const arch = new THREE.Path();
+arch.moveTo(-1.3, 0);
+arch.lineTo(-1.3, 3);
+arch.absarc(0, 3, 1.3, Math.PI, 0, true);
+arch.lineTo(1.3, 0);
+arch.closePath();
+gateShape.holes.push(arch);
+const gatehouse = new THREE.Mesh(new THREE.ExtrudeGeometry(gateShape, { depth: 2.5, bevelEnabled: false }), stone);
+gatehouse.position.set(0, 0, S - 1.25);
+gatehouse.castShadow = true;
+castle.add(gatehouse);
+crenellate(gateW, gateH + 0.45, (m, s, y) => m.position.set(s, y, S));
+
+// Portcullis bars
+for (let i = -2; i <= 2; i++) {
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.4, 0.08), new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.7 }));
+  bar.position.set(i * 0.5, 2.2, S + 1.3);
+  castle.add(bar);
+}
+
+// Drawbridge across the moat
+const bridge = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.3, 8), woodMat);
+bridge.position.set(0, 0.15, S + 5);
+bridge.receiveShadow = true;
+castle.add(bridge);
+
+// Keep in the middle
+const keep = new THREE.Mesh(new THREE.BoxGeometry(7, 13, 7), stone);
+keep.position.set(0, 6.5, -2);
+keep.castShadow = true;
+castle.add(keep);
+crenellate(7, 13.45, (m, s, y) => m.position.set(s, y, 1.5));
+crenellate(7, 13.45, (m, s, y) => m.position.set(s, y, -5.5));
+
+// Flag on the keep, waving
+const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 4, 8), woodMat);
+pole.position.set(0, 15.5, -2);
+castle.add(pole);
+const flagGeo = new THREE.PlaneGeometry(2.4, 1.4, 12, 4);
+const flag = new THREE.Mesh(flagGeo, new THREE.MeshStandardMaterial({ color: 0xc8102e, side: THREE.DoubleSide }));
+flag.position.set(1.2, 16.6, -2);
+castle.add(flag);
+const basePos = flagGeo.attributes.position.array.slice();
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const t = clock.getElapsedTime();
+  const pos = flagGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = basePos[i * 3];
+    pos.setZ(i, Math.sin(x * 2 + t * 4) * 0.15 * (x + 1.2));
+  }
+  pos.needsUpdate = true;
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

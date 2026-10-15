@@ -1,0 +1,154 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>House</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#cfe6f5}</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xcfe6f5);
+scene.fog = new THREE.Fog(0xcfe6f5, 40, 90);
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 200);
+camera.position.set(18, 12, 22);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(devicePixelRatio);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 4, 0);
+controls.enableDamping = true;
+
+// Lights
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8d7c5a, 0.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+sun.position.set(15, 25, 10);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -20; sun.shadow.camera.right = 20;
+sun.shadow.camera.top = 20; sun.shadow.camera.bottom = -20;
+scene.add(sun);
+
+// Materials
+const wallMat = new THREE.MeshStandardMaterial({ color: 0xf2e6d0, roughness: 0.9 });
+const roofMat = new THREE.MeshStandardMaterial({ color: 0x8b3a2b, roughness: 0.8 });
+const trimMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+const glassMat = new THREE.MeshStandardMaterial({ color: 0x88bbdd, metalness: 0.3, roughness: 0.1, transparent: true, opacity: 0.7 });
+const doorMat = new THREE.MeshStandardMaterial({ color: 0x5a3a22 });
+const brickMat = new THREE.MeshStandardMaterial({ color: 0x9c4a3a });
+
+// Ground
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), new THREE.MeshStandardMaterial({ color: 0x7cae5a }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const house = new THREE.Group();
+scene.add(house);
+
+// Two floors
+const W = 10, D = 8, FLOOR_H = 3.2;
+for (let i = 0; i < 2; i++) {
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(W, FLOOR_H, D), wallMat);
+  floor.position.y = FLOOR_H / 2 + i * FLOOR_H;
+  floor.castShadow = true; floor.receiveShadow = true;
+  house.add(floor);
+  // trim band between floors
+  const band = new THREE.Mesh(new THREE.BoxGeometry(W + 0.2, 0.15, D + 0.2), trimMat);
+  band.position.y = (i + 1) * FLOOR_H;
+  house.add(band);
+}
+
+// Gable roof: triangular prism from an extruded shape
+const roofH = 3;
+const roofShape = new THREE.Shape();
+roofShape.moveTo(-W / 2 - 0.5, 0);
+roofShape.lineTo(W / 2 + 0.5, 0);
+roofShape.lineTo(0, roofH);
+roofShape.closePath();
+const roofGeo = new THREE.ExtrudeGeometry(roofShape, { depth: D + 1, bevelEnabled: false });
+const roof = new THREE.Mesh(roofGeo, roofMat);
+roof.position.set(0, 2 * FLOOR_H, -D / 2 - 0.5);
+roof.castShadow = true;
+house.add(roof);
+
+// Window factory
+function makeWindow(w = 1.2, h = 1.4) {
+  const win = new THREE.Group();
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, h + 0.2, 0.1), trimMat);
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.12), glassMat);
+  const barV = new THREE.Mesh(new THREE.BoxGeometry(0.06, h, 0.14), trimMat);
+  const barH = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, 0.14), trimMat);
+  win.add(frame, glass, barV, barH);
+  return win;
+}
+
+// Front windows: 3 upstairs, 2 downstairs (door in the middle)
+const upXs = [-3, 0, 3];
+for (const x of upXs) {
+  const w = makeWindow();
+  w.position.set(x, FLOOR_H * 1.5, D / 2 + 0.05);
+  house.add(w);
+}
+for (const x of [-3, 3]) {
+  const w = makeWindow();
+  w.position.set(x, FLOOR_H * 0.55, D / 2 + 0.05);
+  house.add(w);
+}
+// Side windows
+for (let i = 0; i < 2; i++) {
+  for (const z of [-2, 2]) {
+    const w = makeWindow(1, 1.2);
+    w.rotation.y = Math.PI / 2;
+    w.position.set(W / 2 + 0.05, FLOOR_H * (0.55 + i), z);
+    house.add(w);
+  }
+}
+
+// Door with knob and step
+const door = new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.3, 0.15), doorMat);
+door.position.set(0, 1.15, D / 2 + 0.05);
+house.add(door);
+const knob = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 16), new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.9, roughness: 0.3 }));
+knob.position.set(0.45, 1.15, D / 2 + 0.15);
+house.add(knob);
+const step = new THREE.Mesh(new THREE.BoxGeometry(2, 0.2, 1), new THREE.MeshStandardMaterial({ color: 0x999999 }));
+step.position.set(0, 0.1, D / 2 + 0.5);
+house.add(step);
+
+// Chimney
+const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.9, 3, 0.9), brickMat);
+chimney.position.set(2.8, 2 * FLOOR_H + 1.8, -1.5);
+chimney.castShadow = true;
+house.add(chimney);
+const cap = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.2, 1.1), new THREE.MeshStandardMaterial({ color: 0x555555 }));
+cap.position.set(2.8, 2 * FLOOR_H + 3.4, -1.5);
+house.add(cap);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+renderer.setAnimationLoop(() => {
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

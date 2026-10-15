@@ -52,6 +52,9 @@ can build things at home by talking".
 | D13 | Encoder runs on the **Mac GPU (MPS)** | measured: CPU ~300 ms/chunk, MPS ~17–20 ms/chunk (see E2) | CPU; ONNX not tried |
 | D14 | Day-1 tests on the Mac, rent a GPU only for training | tests don't need a GPU | rent from the start |
 | D15 | Baselines: cascade (CTC text → LLM) and Claude API | gives the "number" for the post | — |
+| D16 | Renderer: **three.js** (2026-10-15, §13) | people must be able to **try** it, not only watch a video; live updates, ghost material and first-person walking come built in | Blender (nicer render, but needs an install; live updates need a custom script) |
+| D17 | Training data by **distillation from GPT-6 Astra** (2026-10-15, §13) | a big model already builds three.js worlds; it writes scenes in our edit language, the small model learns to imitate. Théo states Astra's terms allow it | hand-written data; Opus 5.5 / Gemini (terms forbid training competing models, not checked in detail) |
+| D18 | **Budget ≈ 0** (2026-10-15, §14). Bulk data from **Python templates**; an LLM only for ~200 "seed" examples (variety of phrasing) | 5,000 teacher scenes would cost ~$1.1k (Sol High) to ~$13k (Opus High); templates are free and their labels are exact by construction. **Revises D17**: teacher no longer fixed to Astra | paying a frontier teacher for every example |
 
 ## 3. Environment
 
@@ -234,6 +237,11 @@ say -v Samantha -o test_sentence.wav --data-format=LEI16@16000 "…"
   first word; 1040 ms gets it right.
 - Do the audio frames really keep the "twenty, five" pause that the text loses?
 - The end-of-stream truncation in the test script.
+- Scope of the edit language: primitives + operations only, or also a catalog
+  and a text-to-3D call (§13)?
+- Where does the model run: on the Mac (D2) or on a server, so people can try
+  it from a link (D16)? vLLM vs MLX at inference (D8)?
+- Encoder: keep D6 or switch to Nemotron 0.6B (§13)? Not measured on the Mac.
 
 ## 9. Session 2026-10-15: model choice (Qwen vs GLM)
 
@@ -392,3 +400,284 @@ Found by search, **not watched**: only titles and descriptions known.
   https://www.youtube.com/watch?v=ekgvWeHidJs
 
 No video found for Hikari or HDSL.
+
+## 13. Session 2026-10-15 (evening): how to choose a model, direction refined
+
+Théo's own goal for this part: **learn how to choose a model**, not only get
+the answer.
+
+### Method found online
+
+All guides say roughly the same thing:
+
+```
+1. CONSTRAINTS      eliminate: hardware, latency, license, budget
+2. SHORTLIST 3–5    public benchmarks = rough sort only
+3. MODEL CARD       size / quantization, license (can differ inside one family),
+                    training data, intended use, known limits
+4. TEST ON YOUR DATA  ← the step every guide insists on
+                    a small set of YOUR examples > any public benchmark;
+                    test the exact checkpoint and quantization you will run
+5. START SMALL       simplest thing that works, then scale
+```
+
+Missing from the guides: they assume the model is used as-is. Here it is
+adapted (projector + LoRA), so also check: Base version available, LoRA
+tooling (MLX-LM, Unsloth), already used as a base for audio+LLM models.
+
+Sources: [HF blog](https://huggingface.co/blog/dvilasuero/choosing-best-open-source-ai-models),
+[OpenHands](https://www.openhands.dev/blog/how-to-choose-open-source-llm),
+[Anaconda](https://www.anaconda.com/blog/choose-open-source-ai-model-6-step-guide),
+[Hamel Husain via Simon Willison](https://simonwillison.net/2024/Mar/31/your-ai-product-needs-evals).
+
+Where the project stands: steps 1–3 done (E3, §9); **step 4 not done**
+(speed measured, quality never tested on the task).
+
+### Each part is chosen with its own criteria
+
+```
+     FROZEN                         TRAINED BY THÉO              FROZEN
+audio ─▶ [ ASR encoder ] ─▶ vectors ─▶ [ projector ] ─▶ [ LLM + LoRA ] ─▶ edits ─▶ three.js
+          only the encoder           small MLP         learns format
+          is kept; its text                            and WHEN to act
+          decoder is thrown away
+          └──────── the "streaming 3D decoder" = projector + LLM + LoRA ───┘
+```
+
+- **Encoder**: quality of the vectors, true streaming (past frames never
+  change), speed on the Mac. WER only measures the decoder we throw away, so
+  it is an indirect hint.
+- **LLM**: rule = **the smallest model that passes the task from text**.
+  Shortlist one family at several sizes (e.g. Qwen3.5 2B / 4B / 9B), write ~20
+  sentences → expected edits by hand, prompt with the edit format, no
+  training; measure % correct edits, "no, three" handled, speed. Text is the
+  easy case: a model that fails in text will fail in audio. This test is also
+  rung A of the ladder (§10). Blocked on: the edit format.
+
+### Encoder candidate: `nvidia/nemotron-speech-streaming-en-0.6b` (from the cards, not tested)
+
+Same family as D6 (cache-aware FastConformer, same lookaheads `[70,0…13]`):
+a drop-in for the E2 script.
+
+| | D6 FastConformer | Nemotron 0.6B |
+|---|---|---|
+| Params | 114M | **600M** (×5) |
+| Training data | "several thousand hours" | **530k h** |
+| WER test-other (lookahead 1040 / 480 / 80 / 0 ms, RNNT) | 5.4 / 5.7 / 6.4 / 7.0 % | **4.84 / 5.07 / 5.57 / 6.01 %** |
+| Heads | RNNT **+ CTC** | **RNNT only** |
+| Punctuation | no | **yes** |
+| License | CC-BY-4.0 | NVIDIA Open Model License |
+| Released | Dec 2023 (paper) | Mar 2026 |
+| Tested on | — | NVIDIA GPUs only |
+
+For: ~1 point better WER at every lookahead, 100× more data; punctuation may
+keep the "twenty, five" pause (§8, not checked).
+Against: **no CTC head** (D11 timestamps and D12 cascade rely on it; RNNT
+timestamps in NeMo not checked); ×5 size, **speed on MPS unknown** (D6:
+~18 ms/chunk); memory shared with the LLM.
+Not decided.
+
+### Direction refined
+
+Théo: **"like Gemini, but with a small model and streaming."** Gemini (the
+LLM writing real three.js objects), not Genie 3 (pixels).
+
+```
+GEMINI                                   THIS PROJECT
+full prompt ─▶ big model                 streaming voice ─▶ small model
+            ─▶ ~1000 lines of three.js                   ─▶ edit, edit, edit…
+            ─▶ world appears at once (~30 s)             ─▶ world builds during the sentence (< 1 s/edit)
+```
+
+- **three.js** (D16). Blender rejected because people must be able to try it.
+- **Not limited to a catalog.** The model builds new things (a house that
+  doesn't exist) by **composing**: the edit format is a small **construction
+  language**, a compressed three.js. Two rules: each line is short (~10
+  tokens, D3); the world is valid after every line (so it can be shown as a
+  ghost at any time).
+- Levels discussed (scope not decided):
+  ```
+  1. CATALOG      "sofa", "window"              ready-made objects only
+  2. PRIMITIVES   box, cylinder, sphere…         assemble shapes
+  3. OPERATIONS   extrude, cut, repeat, group,   a construction LANGUAGE
+                  materials, lights, terrain…
+  4. GENERATION   + gen "dragon statue"          another model (text-to-3D, e.g.
+                                                 Hunyuan3D) makes the mesh in a few s
+  ```
+- The model learns **WHAT** (which brick), **HOW** (parameters), **WHERE**
+  (placement), **WHEN** (`<wait>` / commit / revise).
+- Draft timeline (not a decision):
+  ```
+  "make a house"     + house h1              ghost house
+  "with two"         <wait>                  (two what?)
+  "windows"          + h1.windows=2
+  "no, three"        revise h1.windows=3
+  (pause)            commit h1               solid
+  ```
+
+Open tension: "people try it from a link" (D16) vs "runs on the Mac" (D2).
+Doesn't change the format or the LLM choice; changes the story.
+
+### three.js benchmarks: found, but they measure something else
+
+- [3JSBench](https://discourse.threejs.org/t/3jsbench-a-benchmark-for-llm-generated-three-js-objects/95137):
+  people prefer Opus 5.5's objects; Astra is most often correct.
+- [WorldBench](https://arxiv.org/abs/2610.10622) (Oct 2026): whole three.js
+  worlds; only 5 big models (Fable 5.1, GPT-6 Astra, Kimi K3, Grok 4.7,
+  Gemini 3.1 Pro).
+- **No small open model ranked.** And they measure writing **full** three.js
+  code (~1000+ tokens ≈ 25 s+ at 38 tok/s, estimated), which D3 rejects. So
+  "the best LLM at three.js" is not the right question for the small model;
+  it **is** the right question for the **teacher** (D17).
+- Closest prior work (turn-based, no streaming):
+  [LLplace](https://arxiv.org/html/2406.03866v1) (Llama3 lightly fine-tuned to
+  generate and **edit rooms by dialogue**, JSON, 3D-Front),
+  [SceneLM](https://preview.aclanthology.org/ingest-acl/2026.findings-acl.2116/)
+  (JSON layouts), HDSL (§11).
+
+### Distillation from Astra (D17)
+
+```
+TEACHER (GPT-6 Astra)                    STUDENT (Qwen + LoRA)
+ writes three.js scenes
+   ▼
+ extract the bricks that recur  ─▶  edit language
+   ▼
+ rewrites scenes IN that language  ─▶  training data
+```
+
+Note: Anthropic, OpenAI and Google terms forbid using outputs to train a
+competing model. Théo says Astra is fine for this project; not checked here.
+Open-weight teachers (e.g. Kimi K3) are the no-ambiguity alternative.
+
+~~Next small step: ask Astra for 3 scenes.~~ Done differently, for free: see §14.
+
+### vLLM and streaming (to look at later)
+
+Théo plans to serve with **vLLM**. Two meanings of "streaming":
+- **output** streaming (tokens come out one by one): standard, not enough;
+- **input** streaming (word → reply → word → reply, same session): what this
+  project needs.
+
+Found ([vLLM blog, 2026-01-31](https://vllm.ai/blog/2026-01-31-streaming-realtime),
+[PR #28973](https://github.com/vllm-project/vllm/pull/28973)):
+- vLLM supports **streaming input** natively: `AsyncLLM.generate()` takes an
+  async generator of `StreamingInput` chunks; one long-lived session; KV cache
+  kept, so a new chunk costs only that chunk. WebSocket `/v1/realtime` exists
+  (made for audio).
+- After each chunk the model generates **exactly `max_tokens`**; the last
+  token is discarded. Our model emits 1 token (`<wait>`) or ~10 (an edit):
+  whether a stop token ends a chunk early is **not checked**.
+- "One cannot simply take an arbitrary causal model and expect it to perform
+  well in a streaming setting": the model must be **trained** for it (our LoRA).
+- Idle sessions are not preempted (they hold memory).
+- On the Mac: [vllm-metal](https://vllm.ai/blog/2026-09-22-vllm-metal-v0-28-0)
+  (Sept 2026, MLX + Metal). Streaming input support there **unknown**. vLLM
+  replaces MLX-LM from D8; it fits a server better (link for people to try).
+
+Test proposed, not run: send the test sentence word by word to a small Qwen,
+compare time per word with streaming input vs re-sending the full prompt.
+Hypothesis: constant vs growing.
+
+### Teaching the model to stream: simple mechanics, hard data
+
+- **Simple**: it is normal fine-tuning (LoRA) on sequences where input and
+  output are **interleaved** in time (as in Hikari's WAIT token, §11):
+  ```
+  [audio "make a house"] + house h1 [audio "with two"] <wait> [audio "windows"] + h1.windows=2
+  [audio "no, three"] revise h1.windows=3 [pause] commit h1
+  ```
+- **Hard**: making those examples. No voice + timed-edit dataset exists (§10).
+  Pipeline:
+  ```
+  1. Astra writes       sentence + edits         (with hesitations and corrections on purpose)
+  2. say                sentence → audio         (D10)
+  3. CTC alignment      time of each word        (D11)
+  4. a RULE places      each edit right after the word that justifies it
+  ```
+- Traps (all in step 4):
+  - *When is it certain?* After "two", "two what?". Rule: emit once all the
+    edit's parameters have been heard. The model will learn **only that rule**.
+  - *Corrections* ("no, three") never appear by chance: the teacher must write
+    them on purpose.
+  - *Own mistakes*: in training the past is always perfect; in use the model
+    sees its own past errors.
+- Fallback: a **fixed delay** (wait-k, from simultaneous translation): always
+  act N words late, no policy to learn. Less smart, works without one.
+
+Summary: training takes about a day; **making the data is the core of the
+project** (the main risk already noted in §10, feasibility 5/10).
+
+## 14. Session 2026-10-15 (night): budget, teacher ranking, first brick list
+
+### Teacher ranking: threejseval.com
+
+Blind human votes on finished three.js scenes, 16 prompts, 25,410 votes
+(screenshot by Théo, 2026-10-15). Measures **visual preference**, not
+correctness.
+
+| # | Model | Elo | Cost / scene |
+|---|---|---|---|
+| 1 | Opus 5.5 High | 2071 | $2.67 |
+| 2 | GPT-6.1 Sol High | 1984 | $0.22 |
+| 3 | Opus 5.5 Medium | 1893 | $1.22 |
+| 4 | GPT-6 Astra Medium | 1884 | $0.77 |
+| 5 | Fable 5.1 High | 1866 | $4.66 |
+| — | Muse Spark 1.3 (best Elo per $) | 1439 | $0.002 |
+
+### Budget ≈ 0 (D18)
+
+Théo: the process must cost next to nothing. Plan:
+
+```
+LLM (few calls)                      PYTHON TEMPLATES (free, unlimited)
+~200 seed examples            ──▶    swap numbers, objects, colors, positions,
+varied phrasing, hesitations,        corrections…  ──▶ 5,000–50,000 examples
+"no, three"                          labels exact by construction
+```
+
+| Step | Near-free option | Cost (estimated) |
+|---|---|---|
+| Seeds | Muse Spark 1.3 (~$0.40 for 200) or a local Qwen | $0–1 |
+| Bulk examples | Python templates | $0 |
+| Audio | `say` (D10) | $0 |
+| Alignment | CTC (D11), on the Mac | $0 |
+| Training | MLX LoRA on the Mac (slow) or a few rented GPU hours | $0–~20 |
+
+### First brick list (from 3 teacher scenes)
+
+Instead of paying Astra, Claude (Opus 5.5) wrote the 3 scenes in this
+session: `teacher-samples/opus_house.html`, `opus_garden.html`,
+`opus_castle.html` (150–200 lines each, single HTML, three.js 0.160 from a
+CDN, primitives only, orbit controls). **Not opened in a browser yet.**
+Then every `new THREE.X` and common operation was counted.
+
+What recurs, and the brick it becomes:
+
+| Group | Counted in the 3 scenes | Brick |
+|---|---|---|
+| Shapes | BoxGeometry ×24, CylinderGeometry ×6, PlaneGeometry ×3, ConeGeometry ×2, SphereGeometry ×2, ExtrudeGeometry ×2 (gable roof, arched gate), RingGeometry ×1, IcosahedronGeometry ×1 | `box`, `cylinder` (cone = cylinder with top radius 0), `sphere`, `plane`, `extrude(profile)` |
+| Material | MeshStandardMaterial ×28: color, sometimes roughness / metalness / opacity | `color` + `finish` (matte / glass / metal) |
+| Placement | position ×51, rotation ×11, scale ×1 | `move`, `rotate`, `scale` |
+| Structure | Group ×7, `add` ×52 | `group` (parent / child) |
+| Repetition | 21 `for` loops, 7 functions (`makeWindow`, `tower`, `makeTree`, `wall`, `crenellate`, `fenceSide`, `flowerBed`) | `define` (reusable component), `repeat` n in a line / in a circle |
+| Scene | lights, fog, background | 1–2 settings (e.g. day / night) |
+| **Total** | | **≈ 15 bricks** |
+
+Not in the language (the interpreter handles it): renderer, camera,
+controls, shadows, resize, render loop. About a third of each file, the
+same in all 3. Rare and left out for now: InstancedMesh (performance only),
+flag animation, `Math.random`, holes in shapes.
+
+Findings:
+1. **Hypothesis holds**: ~15 bricks cover these 3 scenes.
+2. **The key finding is loops + functions.** A big model doesn't place 40
+   objects one by one: it defines a component (`tower`) and repeats it ("4
+   towers at the corners"). So the language needs `define` and `repeat`. This
+   is also what keeps edits short (D3): "four round towers" = **one line**
+   creating dozens of objects.
+
+Bias, to take seriously:
+- **One teacher** (Claude), 3 scenes, one coding style.
+- The scenes were written **knowing the hypothesis**: possible unintended
+  bias towards confirming it. Scenes from another model would be a fairer test.
