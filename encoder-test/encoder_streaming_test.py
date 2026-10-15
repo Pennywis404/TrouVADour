@@ -6,9 +6,12 @@ For each lookahead setting, streams test_sentence.wav chunk by chunk and measure
   3. numbers  - CTC transcript of the streamed embeddings
 
 Usage: uv run python encoder_streaming_test.py [cpu|mps]
+Each run also writes its report to results/<date>_<time>_<device>.txt.
 """
 import sys
 import time
+from datetime import datetime
+from pathlib import Path
 
 import torch
 import torch.nn.functional as F
@@ -98,13 +101,26 @@ with torch.inference_mode():
             )
         )
 
-print(f"{'lookahead':>10} {'chunk':>7} {'enc mean':>9} {'enc max':>8} {'RTF':>6} {'drift cos mean/min':>20}")
+lines = [
+    f"# E2 encoder streaming test, {datetime.now():%Y-%m-%d %H:%M}, audio: {AUDIO}",
+    f"device: {DEVICE} | params: {sum(p.numel() for p in model.parameters()) / 1e6:.0f}M",
+    f"supported lookaheads (left, right frames): {model.encoder.att_context_size_all}",
+    "",
+    f"{'lookahead':>10} {'chunk':>7} {'enc mean':>9} {'enc max':>8} {'RTF':>6} {'drift cos mean/min':>20}",
+]
 for r in rows:
     rtf = r["mean_ms"] / r["chunk_audio_ms"]
-    print(
+    lines.append(
         f"{r['lookahead_ms']:>8}ms {r['chunk_audio_ms']:>5}ms {r['mean_ms']:>7.1f}ms {r['max_ms']:>6.1f}ms "
         f"{rtf:>6.3f} {r['cos_mean']:>12.4f} / {r['cos_min']:.4f}"
     )
-print("\nCTC transcripts (streamed):")
-for r in rows:
-    print(f"  [{r['lookahead_ms']:>4}ms] {r['text']}")
+lines += ["", "CTC transcripts (streamed):"]
+lines += [f"  [{r['lookahead_ms']:>4}ms] {r['text']}" for r in rows]
+
+report = "\n".join(lines) + "\n"
+print(report)
+
+out = Path(__file__).parent / "results" / f"{datetime.now():%Y-%m-%d_%H%M%S}_{DEVICE}.txt"
+out.parent.mkdir(exist_ok=True)
+out.write_text(report)
+print(f"saved: {out}")

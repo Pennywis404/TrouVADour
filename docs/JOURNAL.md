@@ -112,6 +112,9 @@ Model: 115M params; lookaheads (left, right frames):
 | 80 ms | 160 ms | 317 ms | 19.3 / 191.7 ms | 0.120 | 1.0000 / 1.0000 |
 | 0 ms | 80 ms | 302 ms | 16.6 / 196.6 ms | 0.207 | 0.9995 / 0.9766 |
 
+Raw outputs: `encoder-test/results/2026-10-14_cpu.txt` and `2026-10-14_mps.txt`.
+From now on the script writes each run's report to `encoder-test/results/` itself.
+
 CTC transcripts (same on CPU and MPS):
 
 ```

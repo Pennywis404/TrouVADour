@@ -122,7 +122,8 @@ voice-cad/
 ├── main.py                      uv scaffold, unused
 └── encoder-test/                separate env (NeMo + torch)
     ├── encoder_streaming_test.py   streaming encoder test (done)
-    └── test_sentence.wav           9.3 s test sentence (macOS voice)
+    ├── test_sentence.wav           9.3 s test sentence (macOS voice)
+    └── results/                    raw output of each run (<date>_<device>.txt)
 ```
 
 ## Open questions

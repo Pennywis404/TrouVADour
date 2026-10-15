@@ -1,0 +1,16 @@
+# E2 encoder streaming test, MPS run, 2026-10-14 (raw output as printed; not saved by the script at the time, copied from the session; NeMo warnings filtered)
+# command: PYTORCH_ENABLE_MPS_FALLBACK=1 uv run python encoder_streaming_test.py mps
+device: mps | params: 115M
+supported lookaheads (left, right frames): [[70, 13], [70, 6], [70, 1], [70, 0]]
+
+ lookahead   chunk  enc mean  enc max    RTF   drift cos mean/min
+    1040ms  1120ms    53.8ms  178.1ms  0.048       1.0000 / 1.0000
+     480ms   560ms    18.3ms   75.0ms  0.033       1.0000 / 1.0000
+      80ms   160ms    19.3ms  191.7ms  0.120       1.0000 / 1.0000
+       0ms    80ms    16.6ms  196.6ms  0.207       0.9995 / 0.9766
+
+CTC transcripts (streamed):
+  [1040ms] make a plate forty millimeters by twenty five millimeters thick with two five mill holes spaced twenty four millimeters apart no make it sixty wide
+  [ 480ms] make a ped forty millimeters by twenty five millimeters thick with two five mill holes spaced twenty four millimeters apart no make it sixty wide
+  [  80ms] makea played forty millimeters by twenty five millimeters thick with two five mill holes spaced twenty four millimeters apart no make it sixty wi
+  [   0ms] make a played forty millimeters by twenty five millimeters thick with two five mill holes spaced twenty four millimeters apart no make it sixty

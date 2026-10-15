@@ -1,0 +1,15 @@
+# E2 encoder streaming test, CPU run, 2026-10-14 (raw output; NeMo warnings filtered, last 40 lines)
+device: cpu | params: 115M
+supported lookaheads (left, right frames): [[70, 13], [70, 6], [70, 1], [70, 0]]
+ lookahead   chunk  enc mean  enc max    RTF   drift cos mean/min
+    1040ms  1120ms   321.2ms  338.7ms  0.287       1.0000 / 1.0000
+     480ms   560ms   317.8ms  322.5ms  0.567       1.0000 / 1.0000
+      80ms   160ms   316.8ms  353.7ms  1.980       1.0000 / 1.0000
+       0ms    80ms   302.0ms  345.7ms  3.775       0.9995 / 0.9766
+CTC transcripts (streamed):
+  [1040ms] make a plate forty millimeters by twenty five millimeters thick with two five mill holes spaced twenty four millimeters apart no make it sixty wide
+  [ 480ms] make a ped forty millimeters by twenty five millimeters thick with two five mill holes spaced twenty four millimeters apart no make it sixty wide
+  [  80ms] makea played forty millimeters by twenty five millimeters thick with two five mill holes spaced twenty four millimeters apart no make it sixty wi
+  [   0ms] make a played forty millimeters by twenty five millimeters thick with two five mill holes spaced twenty four millimeters apart no make it sixty
+
+[exited with code 0]
