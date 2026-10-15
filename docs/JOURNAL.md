@@ -145,12 +145,39 @@ Known issues and limits:
   proves the caching is exact; it does not compare to unlimited context.
 - MPS run used `PYTORCH_ENABLE_MPS_FALLBACK=1`.
 
-### E3. LLM speed on the Mac: NOT RUN YET
+### E3. LLM speed on the Mac: SPEED PASSED, OUTPUT NOT CAD
 
-`step2_speed_test.py` is written (load time, time to first token, tokens/s,
-peak memory, estimated time for a ~15-token edit) but hasn't been run.
-Default model: `yuvit-batra/qwen2.5-coder-7b-cadquery-mlx-4bit`; another one
-can be passed as an argument.
+`step2_speed_test.py`, run 2026-10-15, default model
+`yuvit-batra/qwen2.5-coder-7b-cadquery-mlx-4bit` (Qwen2.5-Coder-7B fine-tune,
+MLX 4-bit), one run, one prompt.
+
+| Measure | Value |
+|---|---|
+| load | 2.7 s |
+| prompt | 62 tokens (474 tok/s) |
+| time to 1st token | 131 ms |
+| generation | 185 tokens in 4.96 s, **38.4 tok/s** |
+| peak memory | 4.5 GB |
+| **~15-token edit** | **~522 ms** (estimated from tok/s, not a real edit) |
+
+Findings:
+1. **Speed is fine**: even a 7B fits the "< 1 s per edit" goal (D3). A full
+   program (~185 tokens) takes ~5 s, which confirms D3.
+2. **The model wrote prose, not CadQuery** ("It seems like you're describing a
+   physical object…"). Not a tool-calling problem: its model card says it was
+   trained with an **exact system prompt** that the script doesn't send:
+   > You are a CAD design assistant. Given a description of a mechanical part,
+   > respond with a complete CadQuery (Python) script that builds it. Use
+   > millimeters. The script must import cadquery as cq and assign the final
+   > single-solid model to a variable named `result`. Respond with only the code.
+
+   Plus stop token `<|im_end|>`. With it, the card reports 80% executes /
+   80% valid solid / 45% bbox accuracy (n=25). **Not tested here.**
+3. The output was printed only, not saved to a file.
+
+Side finding: `mlx-community/Qwen2.5-Coder-7B-Instruct-4bit` in the HF cache
+is an **incomplete download** (246 MB of ~4 GB, config files only, no weights),
+probably from the slow Wi-Fi on day 1. Qwen3-4B (D8) is not installed.
 
 ## 5. What was found on Hugging Face
 
@@ -173,13 +200,17 @@ can be passed as an argument.
 - *"Mimi is the best encoder."* Only true while French was required. Once the
   project became English-only, an ASR-trained encoder fits better (D6).
 - *"The README architecture (ASR partials → LLM)."* Replaced by option 3 (D5).
+- *"The CAD model doesn't write CAD because it lacks tool calling."* Wrong. It
+  writes code as plain text; it needs its training system prompt (E3).
+- *"Qwen3-4B is the current small Qwen."* Outdated by 2026-10: Qwen3.5
+  (Feb 2026) replaces it (see §9).
 
 ## 7. Reproduce
 
 ```bash
 cd ~/Documents/Project/voice-cad
 uv run python step1_test_part.py                       # E1
-uv run python step2_speed_test.py [model]              # E3 (not run yet)
+uv run python step2_speed_test.py [model]              # E3
 
 cd encoder-test
 uv run python encoder_streaming_test.py cpu            # E2 on CPU
@@ -194,8 +225,167 @@ say -v Samantha -o test_sentence.wav --data-format=LEI16@16000 "…"
 - Exact edit format, including how `commit` / `revise` are written.
 - Read/write policy: learned only from interleaved data, or with a fixed
   minimum delay (wait-k style)?
-- Real LLM speed on this Mac (E3), which sets the model size.
+- ~~Real LLM speed on this Mac (E3)~~ answered: 7B ≈ 522 ms per edit (E3).
+- Does the CAD 7B build the right part once given its system prompt?
 - Which lookahead to use: 480 ms is real time with a big margin but loses the
   first word; 1040 ms gets it right.
 - Do the audio frames really keep the "twenty, five" pause that the text loses?
 - The end-of-stream truncation in the test script.
+
+## 9. Session 2026-10-15: model choice (Qwen vs GLM)
+
+Question: which base LLM to install, and how to decide from Hugging Face.
+Method: check five things on HF, not "which model is smartest".
+
+| Criterion | How to check on HF | Qwen | GLM |
+|---|---|---|---|
+| Dense model ≤ ~9B | org model list | **Qwen3.5** 0.8 / 2 / 4 / 9B (Feb 2026), Base + Instruct | newest small one is GLM-4-9B-0414 (Apr 2025); since then GLM-4.7-Flash = 31B MoE, GLM-5.3-Flash = 321B |
+| MLX port | tag `mlx` | `mlx-community/Qwen3.5-9B-MLX-4bit`, ~600k downloads on the LM Studio port | ~500 downloads, last update 2025 |
+| Others fine-tune it | tag `base_model:finetune:<repo>` | many, Unsloth support | few |
+| Used for this task | search "cadquery" | every CadQuery fine-tune on HF is Qwen | none |
+| License | model card | Apache-2.0 | MIT |
+
+Decision (proposed, not yet made): **Qwen3.5**. No 8B exists in the newest
+line; closest is **Qwen3.5-9B** (~5.5 GB in 4-bit, estimated ~650 ms per
+15-token edit from E3, **not measured**). Qwen3.8 (Aug 2026) has no small
+dense model (27B and Flash-Next only).
+
+Caveats:
+- Qwen3.5 is tagged image-text-to-text (multimodal). Text-only use is fine;
+  LoRA setup differs a bit from a plain text model. Not checked how much.
+- `MLX-4bit` is the version that **runs** on the Mac. Training (projector +
+  LoRA) would use the full `Qwen/Qwen3.5-9B` on a rented GPU, then convert.
+- Qwen3.5 doesn't know CadQuery: training must teach hearing (projector) and
+  the edit format (LoRA) at once. Alternative: start from the CAD 7B, which
+  already knows CAD (older base, cc-by-nc).
+
+Nothing installed.
+
+## 10. Session 2026-10-15: feasibility and direction
+
+### Feasibility of voice → CAD in real time (judgment, not measured)
+
+| Level | Score /10 | Why |
+|---|---|---|
+| Real-time pipeline (audio → edit < 1 s) | 9 | measured: encoder ~18 ms/chunk (E2), 7B ~522 ms/edit (E3) |
+| Simple parts by voice | 7 | text→CadQuery works at small size, but only ~45% correct dimensions (CAD 7B card) |
+| End-to-end learned commit policy | 5 | read/write policies exist in SimulMT, but **no voice + timed CAD edit dataset exists** |
+| "Build your world" (assemblies, "put it there") | 2 | beyond one model and one person |
+
+Main risks: training data for the commit decision, and dimension accuracy.
+Fallback: the cascade baseline (CTC text → LLM, D12/D15) still gives a demo.
+
+### Ladder discussed (not started)
+
+```
+A. cascade, no training      audio → CTC text → CAD 7B → CadQuery   "is text enough?"
+B. audio → CAD model         audio → encoder → projector → CAD 7B   "does audio beat text?"
+C. live edits                + LoRA: edit / <wait> / commit / revise  "does it feel live?"
+```
+
+Two architectures clarified:
+- (1) two models chained (Qwen3.5 with audio → partial text → CAD LLM) = the
+  rejected option 2 of D5; OK only as a baseline.
+- (2) one model (audio → projector → LLM + LoRA → edits → CadQuery) = D5.
+  CadQuery is a geometry library, not a model; it just executes each edit.
+
+### Scope ideas discussed
+
+1. **Constrain to one object family** (a house with N windows): the model only
+   edits parameters of a fixed `house(...)` function (~5–10 tokens), data is
+   generated from templates, accuracy is exact. Feasibility ~8/10.
+2. **Walk into the house**: furniture from a fixed catalog (sofas, table,
+   painting) + camera commands ("on the right" → pan + zoom). Camera 9/10,
+   catalog 7/10, "right of what?" 6/10 (needs camera state as input).
+   CadQuery is the wrong tool for this; needs a 3D viewer (e.g. three.js).
+
+"Wow" scoring (weights: visual 30, novelty 20, skill 20, physical 10,
+shipping 20): **A printable 7.7 vs B walkable 6.6**; with visual at 50% both
+tie at 7.2. Théo's view: wow = non-technical people appreciate it, and no 3D
+printer is available → walkable beats printable.
+
+Non-3D alternatives discussed: "acting before the sentence ends" as a general
+paper (slides that build as you talk, forms that fill while you speak, charts
+from speech). Same architecture, metrics from SimulMT (lag, accuracy) + a
+revision rate.
+
+### Direction retained (2026-10-15)
+
+**Streaming voice → editable 3D world you can walk in and control.**
+
+Position vs world models (Genie 3, Odyssey, SANA-WM, EchoWM): their worlds are
+**pixels a model dreams up** (approximate, drift, datacenter GPU, act after the
+prompt). Ours would be:
+
+```
+            GENIE-STYLE WORLD MODELS        THIS PROJECT
+ input      text prompt, turn by turn       VOICE, streaming: acts before you finish
+ world      pixels (dreamed, drifts)        real objects (exact, editable, persistent)
+ control    "add a dragon" ≈ roughly        "two windows… no, three" = exactly three
+ hardware   datacenter GPU                  the Mac, local
+ timing     after the prompt                ghost while you speak → solid when sure
+```
+
+The video must show what Genie can't: exact corrections mid-sentence,
+persistence, running local.
+
+Gap check (one session of searching, not a proper review): every voice → 3D
+system found is **turn-based**; streaming policies (WAIT tokens, revisions)
+exist only for **translation**. The combination didn't show up.
+
+## 11. Reading list (2026-10-15)
+
+⭐ = first. If only three: Hikari, the incremental NLP survey, Holodeck/HDSL.
+
+### ① When to act: read/write policies
+- ⭐ **Hikari** (Mar 2026): one model, READ/WRITE encoded as a **WAIT token**;
+  closest to our `<wait>`. https://arxiv.org/abs/2603.11578
+- Prefix-to-prefix fine-tuning: do LLMs need architecture changes for
+  streaming, or only partial-input training data? https://arxiv.org/abs/2607.13158
+- Streaming translation with revisions (= our `revise`). https://arxiv.org/pdf/2609.26427
+- DOA: training-free attention policy for SpeechLLMs (baseline). https://arxiv.org/abs/2605.31432
+- Can Speech LLMs Think while Listening? https://arxiv.org/pdf/2510.07497
+
+### ② Acting on partial speech: incremental understanding (metrics)
+- ⭐ Incremental NLP: challenges, strategies, evaluation (survey; stability,
+  revisions, timing metrics). https://arxiv.org/pdf/1805.12518
+- Stability and accuracy in incremental speech recognition (Microsoft).
+  https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/selfridge2011sigdial.pdf
+
+### ③ Language → 3D rooms of real objects
+- ⭐ Holodeck: LLM outputs relations, a solver places objects exactly.
+  https://arxiv.org/pdf/2312.09067 — v2 with editing: https://arxiv.org/pdf/2508.05899
+- ⭐ HDSL: a small DSL for rooms built for **localized edits** by LLMs.
+  https://arxiv.org/pdf/2606.09738
+- LLplace: layout generation and editing by dialogue. https://arxiv.org/pdf/2406.03866
+- "Apples on the table?": checking a scene matches its text (accuracy metric).
+  https://arxiv.org/pdf/2511.03001
+- IL3D dataset (overview of LayoutGPT, Holodeck, I-Design…). https://arxiv.org/html/2510.12095v1
+
+### ④ Competitors and closest prior work
+- Genie 3 (DeepMind): real-time worlds from text + "promptable world events".
+  https://deepmind.google/discover/blog/genie-3-a-new-frontier-for-world-models/
+- EchoWM: input is **navigation, not voice commands**; it generates sound and
+  speech, it doesn't listen. https://arxiv.org/pdf/2608.23189
+- Speech-to-3D in real time (VR): full prompt first, then the object.
+  https://link.springer.com/chapter/10.1007/978-3-032-31421-5_6
+- Speech-driven VR world building (Stanford class report, 2024).
+  https://web.stanford.edu/class/ee267/Spring2024/report_khan.pdf
+
+## 12. Videos (2026-10-15)
+
+Found by search, **not watched**: only titles and descriptions known.
+
+- ⭐ Liang Huang, "Simultaneous Translation: Breakthrough and Recent Progress"
+  (CVPR 2021 invited talk; inventor of wait-k). https://www.youtube.com/watch?v=c_k-PvBGanQ
+- A human simultaneous interpreter at work. https://www.youtube.com/watch?v=2vfpRO2mw9k
+- ⭐ Moshi (Kyutai), paper explained: listens and speaks at the same time.
+  https://www.youtube.com/watch?v=PO4EO7kUUQQ
+- GenDeck: Towards a HoloDeck with Text-to-3D (IEEE VR 2024). https://www.youtube.com/watch?v=KH8mFRjg49w
+- Explainable CLIP-Guided 3D Scene Generation in an AI Holodeck (AAAI).
+  https://www.youtube.com/watch?v=V4DnbpkmCqw
+- ⭐ Genie 3, official DeepMind demo. https://www.youtube.com/watch?v=PDKhUknuQDg
+- "Type a Sentence, Get a Playable 3D World in 3 Seconds" (Genie authors).
+  https://www.youtube.com/watch?v=ekgvWeHidJs
+
+No video found for Hikari or HDSL.
