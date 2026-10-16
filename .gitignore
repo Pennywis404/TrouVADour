@@ -11,3 +11,8 @@ wheels/
 
 # Serena
 .serena/
+
+# Datasets: raw sources and generated audio stay local (re-downloadable)
+data/raw/
+data/audio/
+data-gen/.env

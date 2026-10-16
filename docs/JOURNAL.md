@@ -681,3 +681,306 @@ Bias, to take seriously:
 - **One teacher** (Claude), 3 scenes, one coding style.
 - The scenes were written **knowing the hypothesis**: possible unintended
   bias towards confirming it. Scenes from another model would be a fairer test.
+
+## 15. Session 2026-10-15/16: edit language v0, data plan, datasets, research hints, architecture
+
+### Why the small model doesn't write three.js ("way 1" vs "way 2")
+
+```
+WAY 1  model writes the whole three.js file   ~1000+ tokens ≈ 25 s+ (estimated from E3)
+WAY 2  model writes short edits (~10 tokens)  < 1 s; your interpreter → three.js
+```
+
+Way 1 is rejected for the small model: too slow (D3), can't stream (every
+"no, three" means rewriting the file), fragile (one syntax error breaks the
+whole scene; one bad edit can just be skipped). Way 1 is fine for the
+**teacher** (offline, big model): that's how the bricks were found (§14).
+
+Three parts, only one is smart:
+
+```
+LANGUAGE      fixed, "dumb"   the vocabulary (like sheet music)      ← Théo designs it
+MODEL         smart           decides WHAT and WHEN (the musician)   ← Théo trains it
+INTERPRETER   fixed, "dumb"   runs the lines → three.js (the instrument) ← Théo codes it
+```
+
+The model acts **during** the sentence, as soon as it knows enough, with a
+little anticipation (it places towers before hearing "at the corners"; the
+ghost can be wrong and gets moved or revised). Balancing early vs late is the
+"when to act" policy and the core of the project.
+
+### Edit language v0 (draft, = the annotation language)
+
+The same language is used to annotate the data (expected output) and is what
+the model writes live.
+
+```
+COMMANDS (5)
+  + id: brick key=val …     create (ghost)
+  id.key=val                change a parameter (ghost)
+  revise id.key=val         fix its own ghost ("no, …")
+  commit id                 make solid
+  <wait>                    not enough info yet
+
+BRICKS (14)
+  shapes      box · cylinder · sphere · plane · extrude
+  structure   group · repeat
+  material    color · finish
+  placement   move/at · rotate · scale
+  scene       light (day / night)
+
+RELATIONS (to complete)
+  on=X.top · left_of(X) · corners(X) · along(X.front) · in=X
+```
+
+Five worked examples:
+
+```
+1. empty scene: "make a house with two floors, no, three, and a red roof"
+"make a house"       + house: group
+"with two floors"    + floor: box w=10 h=3 d=8 in=house
+                     + floors: repeat floor n=2 dir=up
+"no, three"          revise floors.n=3
+"and a red"          <wait>                    (red what?)
+"roof"               + roof: extrude profile=gable w=10 d=8 on=house.top color=red
+(pause)              commit house
+
+2. castle walls exist: "add four round towers at the corners"
+"add four round"     <wait>
+"towers"             + tower: cylinder r=2 h=10
+                     + towers: repeat tower n=4
+"at the corners"     towers.at=corners(walls)  (ghost moves)
+(pause)              commit towers
+
+3. a house exists: "put a tree on the left of the house, a big one"
+"put a tree"         + tree1: group
+                     + trunk: cylinder r=0.3 h=2 color=brown in=tree1
+                     + leaves: sphere r=1.5 color=green on=trunk.top in=tree1
+"on the left of…"    tree1.at=left_of(house)
+"a big one"          tree1.scale=2             (more info, not a correction)
+(pause)              commit tree1
+
+4. solid house, red roof: "make the roof blue, actually, dark blue"
+"make the roof"      <wait>
+"blue"               roof.color=blue           (ghost on a solid object)
+"actually, dark…"    revise roof.color=darkblue
+(pause)              commit roof
+
+5. a house exists: "build a little window with a white frame and put five of them along the front"
+"build a little…"    <wait>
+"window"             + win: group
+                     + glass: box w=1.2 h=1.4 d=0.1 finish=glass in=win
+"with a white frame" + frame: box w=1.4 h=1.6 d=0.08 color=white in=win
+"put five of them"   + wins: repeat win n=5
+"along the front"    wins.at=along(house.front)
+(pause)              commit wins
+```
+
+What the examples showed:
+1. **The model must see the current scene** (ex. 2, 4, 5 refer to existing
+   objects): input = audio + list of objects.
+2. **`define` is not needed**: `group` + `repeat` make a component (ex. 5).
+   15 bricks → 14.
+3. **Non-brick objects** (a tree = 3 lines every time): maybe a small library
+   of common components (tree, window, door) made of bricks.
+4. **A relations vocabulary** must be fixed.
+5. **`revise` ≠ a change**: "no / actually" fixes a ghost; "a big one" /
+   "make it blue" is a new request.
+
+Not fixed yet: the full relations list, the scene-state input format, what
+happens to an invalid edit.
+
+### How much data (estimates, not measured)
+
+Count **examples**, not scenes: `(current scene, spoken sentence, timed
+edits)`; one scene serves many examples; code generates them.
+
+Two separate learnings:
+
+```
+1. HEAR    projector learns to "translate" the encoder for the LLM
+           → no scenes needed: public ASR data (LibriSpeech 960 h), free
+2. BUILD   LoRA learns bricks, relations and timing → your examples
+```
+
+| Tier | Examples | Audio (~5 s/sentence) | Role |
+|---|---|---|---|
+| Pilot | ~1,000 | ~1.5 h | does it learn the format? |
+| Main | ~10,000–20,000 | ~15–30 h | cover all combinations |
+| Test | ~200–500 | — | never seen in training |
+
+Rule: every brick, relation and hesitation type ("no", "actually", "wait")
+should appear **tens of times** in different contexts. To find the real
+number: a **learning curve** (train on 1k, 3k, 10k; stop when the test score
+plateaus). Templates are free, so more data only costs compute.
+
+### TTS
+
+Théo proposed ElevenLabs. Against D18 (budget ≈ 0) it's paid beyond a small
+free quota; terms for training not checked.
+
+```
+ElevenLabs      very natural voices, believable hesitations   paid
+say (macOS)     43 voices, free, unlimited (D10)              robotic
+open-source TTS (e.g. Kokoro)  free, local                    more natural than say (to check)
+```
+
+Proposed: bulk with a free TTS, a **small test set** (a few hundred) with
+ElevenLabs to check realistic voices.
+
+### Datasets found (cards and papers read, files not opened)
+
+None has **voice + timed edits**: that still has to be generated (§10).
+
+```
+HEAR        LibriSpeech · STOP                      → train the projector
+WHAT TO SAY Minecraft Dialogue · IGLU               → real building phrasing (seeds)
+LANGUAGE    SceneScript · ShapeAssembly             → borrow syntax ideas
+CORRECTIONS Disfl-QA · LARD · DisfluencySpeech      → "no, wait", "uh", restarts
+WHEN        nothing exists                          → your pipeline
+```
+
+| Dataset | Content | Use | License |
+|---|---|---|---|
+| ⭐ Minecraft Dialogue Corpus ([HF, annotated version](https://huggingface.co/datasets/linagora/MinecraftStructuredDialogueCorpus)) | 540 dialogues, architect instructs builder; 17k utterances, 11.6k actions like `place orange 2 1 -1` | real human step-by-step building phrasing, with corrections; typed (not spoken), voxels; actions must be translated into our language | CC0 |
+| IGLU / IDAT ([paper](https://arxiv.org/html/2407.08898v1)) | ~9k building instructions, 1k+ clarification questions | same, more variety | not checked |
+| ⭐ SceneScript / Aria Synthetic Environments ([Meta](https://www.projectaria.com/datasets/ase)) | 100k houses in a CAD-like language (`make_wall`, `make_door`, `make_window`) | proof a short language describes houses; syntax ideas; scene states | non-commercial |
+| ShapeAssembly ([paper](https://arxiv.org/abs/2009.08026)) | PartNet objects as programs of cuboids with `attach` + symmetries | our `group` + `repeat`, plus an `attach` idea | download not checked |
+| LibriSpeech | 960 h read speech + transcripts | projector training | CC BY 4.0 |
+| STOP ([Meta](https://arxiv.org/abs/2207.10643)) | 200k+ spoken commands, 800+ speakers, parsed into intent + slots | closest "voice → structured command" | not checked |
+| Disfl-QA ([TFDS](https://www.tensorflow.org/datasets/community_catalog/huggingface/disfl_qa)) | 12k written questions, 90%+ with a correction or restart | "no, I mean…" patterns for templates | to check |
+| LARD ([paper](https://arxiv.org/pdf/2201.05041)) | method to add realistic disfluencies to clean text + 96k examples | apply to generated sentences | to check |
+| DisfluencySpeech ([HF](https://huggingface.co/datasets/nyralabs/disfluency_speech_english)) | 4,957 utterances, 9.4 h, verbatim + intended transcripts | test robustness to "uh" and restarts; small, single speaker | Apache-2.0 |
+
+Not recommended: [threejs-gamecode-instruct](https://huggingface.co/datasets/agagasf123123/threejs-gamecode-instruct-v3-ultra)
+(52k template-generated rows of full three.js code = way 1; unclear license).
+
+### Data plan (Théo, refined)
+
+Théo's plan: instructions → their result → TTS → test a vanilla model →
+fine-tuning strategy → see. Refined with three points: annotations in **our
+language** (not three.js); add the **timing** step (without it the model is
+turn-based); the vanilla test is **in text** (a vanilla model can't hear) and
+can come before TTS.
+
+```
+1. written instructions          (Minecraft Dialogue, IGLU + templates)
+2. → edits in OUR language        (+ scene state before each sentence)
+3. TEST vanilla model IN TEXT     → picks the Qwen size (2B / 4B / 9B)
+4. TTS                            (say / Kokoro; ElevenLabs for the test set)
+5. TIMING                         alignment + rule → interleaved sequences
+6. fine-tuning
+7. see what happens
+```
+
+### Research hints on "when to act" (abstracts and pages read, not full PDFs)
+
+1. **Same recipe, in translation**: [CUHKSZ, IWSLT 2026](https://aclanthology.org/2026.iwslt-1.13/).
+   Qwen3-Omni-30B-A3B + **LoRA** learns to emit **`<wait>`** at "semantically
+   incomplete boundaries"; data built from existing ASR corpora with a teacher
+   (Qwen3-30B-Instruct); served streaming **with vLLM** in fixed audio chunks.
+   En→De 27.7 BLEU at 1.72 s. Proof the recipe (Qwen + LoRA + `<wait>` + vLLM
+   + teacher) works. Audio-native (no projector), but 30B MoE: heavy for the Mac.
+2. **No architecture change, data is enough**: [Prefix-to-Prefix, 2026](https://arxiv.org/html/2607.13158).
+   Streaming Conformer with **80 ms** frames (like D6) + decoder-only LLM
+   (Phi-4-MM). **The teacher also decides the timing**: shown the sentence
+   chunk by chunk, it says "act now" or "wait", with a 3-chunk waiting budget.
+   +1.54 COMETKiwi for +0.15 s latency. For us it's even simpler: **templates
+   already know the timing** (the template knows which word carries which
+   parameter: "three" → `n=3`), so exact timing labels are free.
+3. **One knob for early vs late, no retraining**: [Confidence-Aware Policy](https://arxiv.org/pdf/2306.01201).
+   Emit only if confidence > γ. For us: P(edit) > γ → emit, else `<wait>`.
+4. **Measure flicker, not just correctness**: [Arivazhagan et al., Google](https://ar5iv.labs.arxiv.org/html/2004.03643).
+   Three axes: quality, latency, flicker. *Normalized erasure* = deleted
+   tokens / final tokens; for us: revised or cancelled edits / final edits.
+   *mask-k* (hold back the last k) cuts flicker for a bit of latency.
+   ```
+           quality
+             ▲
+             │
+   latency ◀─┼─▶ flicker (revisions)
+   ```
+5. **A hint that challenges D5**: same paper, **re-translating on every new
+   word** was as good or better than dedicated streaming systems. That's the
+   option 2 D5 rejected. Not proof D5 is wrong (different task), but a serious
+   baseline to beat.
+6. **A ready-made metric**: [incremental SLU](https://arxiv.org/pdf/1910.10287).
+   Intent is often guessable before the end of the sentence; they plot the
+   time of the first correct prediction, normalized 0 (start) to 1 (end).
+   For us: at what % of the sentence does the right tower appear?
+
+### Architecture, if we had to choose today (proposed, not decided)
+
+D5 kept, with the hints added:
+
+```
+                         ┌───────────── LIVE, on the Mac ─────────────────┐
+mic ─▶ ENCODER ──▶ PROJECTOR ─▶ LLM + LoRA ─▶ edits ─▶ INTERPRETER ─▶ three.js
+16 kHz FastConformer   MLP         Qwen3.5          + tower: …   your code     browser
+       streaming       2 frames→1  (2B/4B/9B ?)     <wait>       skips invalid ghost →
+       114M, FROZEN    TRAINED     FROZEN + LoRA    revise       lines         solid
+       (D6)            (D7)        TRAINED          commit
+          │                           ▲    │
+          │                           │    └─ threshold γ: emit only if confident (hint 3)
+          │                  scene state (list of objects)
+          └─ CTC head ─▶ text (debug + baseline, D12)
+```
+
+Latency budget for one edit:
+
+| Step | Time | Source |
+|---|---|---|
+| Encoder, per 80 ms chunk | ~18 ms | measured (E2, MPS) |
+| Projector | negligible | estimate |
+| LLM, `<wait>` (1 token) | ~25 ms | estimated from E3 |
+| LLM, one edit (~10 tokens) | ~260–350 ms | estimated from E3 (7B) |
+| Interpreter + three.js | a few ms | estimate |
+| **Total** | **< 1 s** | D3 goal |
+
+Training in two stages:
+
+```
+STAGE 1  HEAR    projector only, LLM frozen; LibriSpeech (audio → transcript)
+STAGE 2  BUILD   LoRA (+ projector fine-tuned); interleaved sequences
+                 audio + <wait> + edits; timing from the templates (hint 2)
+```
+
+Evaluation on the 3 axes (hint 4), against the cascade / re-translation
+baseline (hint 5).
+
+Still open: Qwen size (text test), encoder (D6 vs Nemotron 0.6B, measure on
+MPS), where it runs (Mac/MLX vs server/vLLM).
+Set aside for now: an audio-native LLM (hint 1, Qwen3-Omni): no projector,
+but 30B and streaming of its audio encoder unknown. Smaller Omni versions
+may exist, not checked.
+
+Note: **MPS** = Metal Performance Shaders, PyTorch's backend for the Mac GPU
+(`device="mps"`, like `cuda` on NVIDIA). Not to be confused with **MLX**,
+Apple's other library for the same GPU, used for the LLM.
+
+### Next steps (each small; 1–4 need no training and no money)
+
+```
+1. EDIT LANGUAGE v0 on 1 page   bricks + relations + scene-state format
+2. TEST SET (~20)               sentences → expected edits, by hand
+                                (the 5 above + Minecraft Corpus phrasing)
+3. MINI INTERPRETER             edits → three.js, to SEE the result
+4. VANILLA TEST                 Qwen3.5 2B / 4B / 9B, in text, prompted → LLM size
+5. TEMPLATES + TIMING           pilot ~1,000 examples, timing from templates
+6. TTS → training               stage 1 projector (LibriSpeech) · stage 2 LoRA
+```
+
+Plus: open the 3 scenes in `teacher-samples/` in a browser (never checked).
+
+### Reading to go fast (one thing to get from each)
+
+| # | What | What to get | Time |
+|---|---|---|---|
+| 1 | [Prefix-to-Prefix (2026)](https://arxiv.org/html/2607.13158) | how the teacher decides the **timing**; no architecture change. Closest recipe | 1 h |
+| 2 | [Hikari (2026)](https://arxiv.org/abs/2603.11578) | how one model learns the **WAIT** token | 1 h |
+| 3 | [SLAM-ASR](https://arxiv.org/abs/2402.08846) ("an embarrassingly simple approach") | a **simple projector** between a frozen encoder and an LLM is enough (D7). Added from memory, not re-checked | 45 min |
+| 4 | [CUHKSZ IWSLT 2026](https://aclanthology.org/2026.iwslt-1.13/) | Qwen + LoRA + `<wait>` + vLLM, on translation | 20 min |
+| 5 | [Re-translation vs Streaming](https://ar5iv.labs.arxiv.org/html/2004.03643) | the 3 evaluation axes; the baseline to beat | 30 min |
+| 6 | [HDSL](https://arxiv.org/pdf/2606.09738) | designing a small scene language for **local edits** (step 1) | 45 min |
+
+Intuition first: Liang Huang's wait-k talk (§12, [video](https://www.youtube.com/watch?v=c_k-PvBGanQ)).

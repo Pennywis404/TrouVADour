@@ -1,0 +1,25 @@
+{
+  "request": {"scene_type": "house", "scene_before": "empty", "style": "casual", "disfluency": "none", "complexity": [1, 3]},
+  "examples": [
+    {"scene_before": [], "utterance": "let's start with a house ‹1› with two floors ‹2› ‹3› ‹commit›", "edits": {"1": "+ house: group", "2": "+ floor: box w=10 h=3 d=8 in=house", "3": "+ floors: repeat of=floor n=2 dir=up in=house"}, "commit": ["house"]},
+    {"scene_before": [], "utterance": "make me a big box ‹1› ‹commit›", "edits": {"1": "+ box1: box w=4 h=4 d=4"}, "commit": ["box1"]},
+    {"scene_before": [], "utterance": "put a red cylinder ‹1› about five meters tall ‹2› ‹commit›", "edits": {"1": "+ cyl: cylinder r=1 h=2 color=red", "2": "cyl.h=5"}, "commit": ["cyl"]},
+    {"scene_before": [], "utterance": "i want a little cabin ‹1› with a pointy roof ‹2› ‹commit›", "edits": {"1": "+ cabin: box w=4 h=3 d=4", "2": "+ roof: extrude profile=gable w=4 d=4 on=cabin.top"}, "commit": ["cabin", "roof"]},
+    {"scene_before": [], "utterance": "add a sphere ‹1› and make it blue ‹2› ‹commit›", "edits": {"1": "+ ball: sphere r=1", "2": "ball.color=blue"}, "commit": ["ball"]},
+    {"scene_before": [], "utterance": "build a house ‹1› that's twelve meters wide ‹2› ‹commit›", "edits": {"1": "+ house: box w=8 h=3 d=8", "2": "house.w=12"}, "commit": ["house"]},
+    {"scene_before": [], "utterance": "start with a flat grey plane ‹1› for the ground ‹commit›", "edits": {"1": "+ ground: plane w=30 d=30 color=grey"}, "commit": ["ground"]},
+    {"scene_before": [], "utterance": "make a tall glass tower ‹1› ‹commit›", "edits": {"1": "+ tower: box w=4 h=20 d=4 finish=glass"}, "commit": ["tower"]},
+    {"scene_before": [], "utterance": "put two boxes ‹1› ‹2› side by side ‹3› ‹commit›", "edits": {"1": "+ crate: box w=1 h=1 d=1", "2": "+ crates: repeat of=crate n=2", "3": "crates.dir=right"}, "commit": ["crates"]},
+    {"scene_before": [], "utterance": "a white house ‹1› with a door in front ‹2› ‹commit›", "edits": {"1": "+ house: box w=8 h=3 d=6 color=white", "2": "+ door: box w=1 h=2 d=0.1 color=brown at=front_of(house)"}, "commit": ["house", "door"]},
+    {"scene_before": [], "utterance": "let's do a garage ‹1› a wide one ‹2› ‹commit›", "edits": {"1": "+ garage: box w=5 h=3 d=6", "2": "garage.w=8"}, "commit": ["garage"]},
+    {"scene_before": [], "utterance": "a green cone ‹1› ‹commit›", "edits": {"1": "+ cone: cylinder r=1 h=2 r_top=0 color=green"}, "commit": ["cone"]},
+    {"scene_before": [], "utterance": "make a house ‹1› with three floors ‹2› ‹3› ‹commit›", "edits": {"1": "+ house: group", "2": "+ floor: box w=10 h=3 d=8 in=house", "3": "+ floors: repeat of=floor n=3 dir=up in=house"}, "commit": ["house"]},
+    {"scene_before": [], "utterance": "build a brick chimney ‹1› ‹commit›", "edits": {"1": "+ chimney: box w=1 h=3 d=1 color=brown"}, "commit": ["chimney"]},
+    {"scene_before": [], "utterance": "put a metal ball ‹1› on top of a box ‹2› ‹3› ‹commit›", "edits": {"1": "+ ball: sphere r=0.5 finish=metal", "2": "+ base: box w=1 h=1 d=1", "3": "ball.on=base.top"}, "commit": ["ball", "base"]},
+    {"scene_before": [], "utterance": "make a long wall ‹1› about twenty meters ‹2› ‹commit›", "edits": {"1": "+ wall: box w=10 h=3 d=0.3", "2": "wall.w=20"}, "commit": ["wall"]},
+    {"scene_before": [], "utterance": "i'd like a round tower ‹1› with a pointy top ‹2› ‹commit›", "edits": {"1": "+ tower: cylinder r=2 h=10", "2": "+ spire: cylinder r=2.2 h=3 r_top=0 on=tower.top"}, "commit": ["tower", "spire"]},
+    {"scene_before": [], "utterance": "add a yellow box ‹1› and a blue one next to it ‹2› ‹commit›", "edits": {"1": "+ box1: box w=1 h=1 d=1 color=yellow", "2": "+ box2: box w=1 h=1 d=1 color=blue at=right_of(box1)"}, "commit": ["box1", "box2"]},
+    {"scene_before": [], "utterance": "a small house ‹1› painted pink ‹2› ‹commit›", "edits": {"1": "+ house: box w=5 h=3 d=5", "2": "house.color=pink"}, "commit": ["house"]},
+    {"scene_before": [], "utterance": "make a pyramid ‹1› ‹commit›", "edits": {"1": "+ pyramid: cylinder r=3 h=4 r_top=0"}, "commit": ["pyramid"]}
+  ]
+}

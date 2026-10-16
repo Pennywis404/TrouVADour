@@ -1,0 +1,97 @@
+<!doctype html>
+<!--
+  voice-cad viewer: plays training examples word by word in 3D.
+  Run from the project root:   python3 -m http.server 8000
+  then open:                   http://localhost:8000/viewer/
+  Keys: → next word · space play/pause · ↑/↓ previous/next example · r reset
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>voice-cad viewer</title>
+<style>
+  :root { --bg: #f5f6f8; --panel: #ffffff; --line: #dde1e6; --text: #1d2228; --muted: #7b8591; --accent: #2266ff; --ghost: #e8efff; --done: #1d2228; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: grid; grid-template-columns: 300px 1fr 340px; grid-template-rows: auto 1fr; font: 14px/1.4 system-ui, sans-serif; color: var(--text); background: var(--bg); }
+  header { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; }
+  select, button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  #count { color: var(--muted); }
+  aside { overflow: auto; background: var(--panel); border-right: 1px solid var(--line); }
+  #list { list-style: none; margin: 0; padding: 0; }
+  #list li { padding: 7px 10px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 13px; }
+  #list li:hover { background: var(--bg); }
+  #list li.sel { background: var(--ghost); }
+  .num { color: var(--muted); margin-right: 6px; font-size: 11px; }
+  main { display: grid; grid-template-rows: auto 1fr; min-width: 0; }
+  #bar { padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  #utterance { font-size: 18px; line-height: 2; margin-bottom: 6px; }
+  .word { color: #b3bac3; transition: color .2s; }
+  .word.done { color: var(--done); }
+  .marker { display: inline-block; font-size: 11px; line-height: 1; padding: 3px 5px; border-radius: 4px; background: #eef0f3; color: var(--muted); vertical-align: middle; }
+  .marker.done { background: var(--accent); color: #fff; }
+  #controls { display: flex; gap: 6px; }
+  #view { position: relative; min-height: 0; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #legend { position: absolute; left: 10px; bottom: 10px; background: #fffd; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 10px; vertical-align: middle; }
+  #info { overflow: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 10px 14px; }
+  #info h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 14px 0 4px; }
+  #seed { font-style: italic; }
+  code { font: 12px ui-monospace, monospace; }
+  #edits { list-style: none; padding: 0; margin: 0; }
+  #edits li { padding: 3px 6px; border-radius: 4px; color: var(--muted); }
+  #edits li.on { background: var(--ghost); color: var(--text); }
+  #log, #errors { padding-left: 18px; margin: 0; font-size: 12px; }
+  #errors { color: #b00020; }
+  .muted { color: var(--muted); }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<header>
+  <h1>voice-cad viewer</h1>
+  <select id="dataset"></select>
+  <span id="count"></span>
+</header>
+<aside><ul id="list"></ul></aside>
+<main>
+  <div id="bar">
+    <div id="utterance"></div>
+    <div id="controls">
+      <button id="reset" title="r">⟲ reset</button>
+      <button id="next" title="→">→ next word</button>
+      <button id="play" title="space">▶ play</button>
+      <button id="end">⏭ end</button>
+      <span style="flex:1"></span>
+      <button id="prev" title="↑">↑ previous</button>
+      <button id="after" title="↓">↓ next example</button>
+    </div>
+  </div>
+  <div id="view">
+    <canvas id="canvas"></canvas>
+    <div id="legend"><span class="sw" style="background:#7da0ff"></span>ghost<span class="sw" style="background:#ff9a3c"></span>revised<span class="sw" style="background:#c9c3b8"></span>solid</div>
+  </div>
+</main>
+<section id="info">
+  <h2>Minecraft seed (original)</h2>
+  <div id="seed"></div>
+  <div id="knobs" class="muted"></div>
+  <h2>Scene before</h2>
+  <div id="scene"></div>
+  <h2>Edits</h2>
+  <ul id="edits"></ul>
+  <div id="errorsBox" hidden><h2>Validator errors</h2><ul id="errors"></ul></div>
+  <h2>Interpreter warnings</h2>
+  <ul id="log"></ul>
+</section>
+<script type="module" src="app.js"></script>
+</body>
+</html>
