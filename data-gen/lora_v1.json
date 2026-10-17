@@ -1,7 +1,7 @@
 {
   "model": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
   "train": true,
-  "data": "data/train/20261017-174314",
+  "data": "data/train/20261017-174314-norm",
   "adapter_path": "adapters/v1",
   "fine_tune_type": "lora",
   "num_layers": 16,

@@ -91,7 +91,7 @@ micro → Chrome SpeechRecognition (viewer/app.js:363), mots « stables » seule
 ## 6. Décisions ouvertes (à Théo)
 
 - [ ] Commit en fin de phrase : ajouter un pseudo-mot `<end>` (option A) ou autre ?
-- [ ] Normaliser ponctuation / majuscules avant d'entraîner (→ regénérer le split) ?
+- [ ] Normaliser ponctuation / majuscules avant d'entraîner (→ regénérer le split) ? Les tests du §8 montrent que ni Chrome ni FastConformer n'en produisent.
 - [ ] Loss sur tous les tokens : accepter pour v1, ou entraîner seulement sur les réponses (pas possible avec une option CLI de mlx-lm) ?
 - [ ] v1 à 16 couches, puis 36 couches si la qualité manque ?
 
@@ -103,3 +103,91 @@ micro → Chrome SpeechRecognition (viewer/app.js:363), mots « stables » seule
 - Entraînement : `load()` ne lit que `adapters.safetensors` (choisir le meilleur checkpoint à la main).
 
 Les logs des runs étaient dans des scratchpads temporaires, effacés depuis.
+
+## 8. Entrée vocale : que reçoit le modèle ? (Chrome vs FastConformer)
+
+Question : les données d'entraînement ressemblent-elles à ce que la reconnaissance vocale envoie en live ?
+
+### 8.1 Données d'entraînement (`train.jsonl`, 15 392 mots)
+
+| Forme | Nombre | % des mots |
+|---|---|---|
+| mot + ponctuation (`five,`, `it.`) | 1 799 | 11,7 % |
+| `,` seule sur une ligne | 792 | 5,1 % |
+| `um` / `uh` | 576 | 3,7 % |
+| majuscule | 242 | 1,6 % |
+| apostrophe (`i'm`) | 115 | 0,7 % |
+| chiffres | 0 | (`validate.py` les rejette, nombres en toutes lettres) |
+
+### 8.2 Chrome (Web Speech API, en-US) — test au micro
+
+Page de test temporaire (`127.0.0.1:8770`), même nettoyage que `viewer/app.js:377` (minuscules + retrait de `. ? !` final).
+
+- **Ponctuation : jamais.** Aucune virgule ni point sur ~60 mots.
+- **um / uh : supprimés.** Chrome renvoie un résultat vide `""`.
+- **Nombres : en chiffres**, et Chrome décide du regroupement :
+  - « seven nine » → `79`, « seventy nine » → `79` (impossible à distinguer) ;
+  - « eight » → `8` ;
+  - téléphone avec pauses → `06 55 54 34 71`, dit vite → `0655 5434 71`.
+- Majuscules (`I`) : retirées par le viewer. Apostrophes gardées.
+- L'espace en début de résultat (`" 79"`) n'est qu'un séparateur entre résultats, retiré par `trim()`.
+
+→ Trois écarts avec les données : ponctuation, um/uh, chiffres.
+
+### 8.3 FastConformer — vocabulaire du tokenizer
+
+Lu dans le `.nemo` (`nvidia/stt_en_fastconformer_hybrid_large_streaming_multi`, 114 M params, 438 Mo) :
+
+- 1 024 tokens ; caractères possibles : `a-z`, espace, apostrophe. **Rien d'autre.**
+- Majuscules, chiffres, ponctuation : **impossibles** (absents du vocabulaire).
+- `um` et `uh` sont des tokens entiers → fréquents dans ses données (Fisher, Switchboard).
+
+### 8.4 FastConformer — test live au micro
+
+Script : `encoder-test/mic_live.py` (micro via ffmpeg 16 kHz → features → `cache_aware_stream_step` → CTC greedy, affiché en direct).
+Auto-vérification sur `test_sentence.wav` rejoué en temps réel : texte identique au test E2 à 480 ms.
+
+Test : 73 s d'audio, lookahead 480 ms, MPS, **~20 ms de calcul par morceau**. Résultat : `encoder-test/results/2026-10-17_220624_mic_live.txt`.
+
+```
+no southm five uh no seven f post seven nine seventy nine make the tour two and ask
+meter tall uh no sorry i need to i need to erase that um around five around seven
+fence posts make me um okay zero six five seven seven nine zero six fifty seven seveny nine ...
+```
+
+| | Dit | FastConformer | Chrome |
+|---|---|---|---|
+| hésitations | « um », « uh » | gardées ✅ | supprimées |
+| « seven nine » | | `seven nine` ✅ | `79` |
+| « seventy nine » | | `seventy nine` ✅ | `79` |
+| correction | « five, uh, no, seven » | `five uh no seven` ✅ | — |
+| ponctuation / majuscules | | aucune ✅ | aucune / `I` |
+
+Erreurs de reconnaissance (sons proches, accent) :
+
+| Dit | Écrit |
+|---|---|
+| « a row of five » | `no southm five`, `around five` |
+| « fence posts » | `f post` (1re fois), `fence posts` (2e) |
+| « tower » | `tour` |
+| « two and a half » | `two and ask` |
+| « seventy nine » | `seveny nine` (une fois) |
+
+Comportement live : les mots arrivent un par un et **le texte déjà écrit ne change plus**. Seul le mot en cours peut encore bouger (`no south` → `no southm`).
+
+### 8.5 Bilan
+
+```
+                    Données    Chrome          FastConformer
+ponctuation         17 %       jamais          impossible
+um / uh             3,7 %      supprimés       gardés
+nombres             en mots    chiffres        en mots
+majuscules          1,6 %      "I"             impossible
+```
+
+FastConformer écrit le format des données d'entraînement **moins la ponctuation et les majuscules**. Chrome s'en écarte davantage (chiffres, um/uh supprimés).
+
+## 9. Outils installés
+
+- **macmon** 0.10.0 (`brew`) : GPU, CPU, mémoire, swap en direct. À lancer pendant chaque entraînement ; le swap doit rester à 0.
+- **Weights & Biases** : `wandb` 0.31.0 dans le venv (`uv add`), compte connecté. `lora_v1.json` contient `"report_to": "wandb"` et `"project_name": "voice-cad"`. Interface : https://forge.coreweave.com/wandb (W&B appartient à CoreWeave).

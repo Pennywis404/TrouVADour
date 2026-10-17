@@ -60,6 +60,8 @@ frames = []  # encoder outputs, (1, D, n) each
 idx = 0  # next feature frame to encode
 c_ch, c_t, c_len = model.encoder.get_initial_cache_state(batch_size=1)
 step_ms, text = [], ""
+
+
 def encode(feats, ready, last=False):
     """Encode every full chunk available before frame `ready`; True if new frames came out."""
     global idx, c_ch, c_t, c_len
@@ -69,7 +71,6 @@ def encode(feats, ready, last=False):
         chunk = first_or_rest(cfg.chunk_size, first)
         if idx + chunk > ready:
             return changed
-
         cache_n = first_or_rest(cfg.pre_encode_cache_size, first)
         x = feats[:, :, idx:idx + chunk]
         ctx = feats[:, :, max(0, idx - cache_n):idx]
@@ -128,7 +129,7 @@ finally:
 with torch.inference_mode():
     sig = torch.from_numpy(audio)[None]
     feats, flen = pre(input_signal=sig, length=torch.tensor([sig.size(1)]))
-    pad = first_or_rest(cfg.chunk_size, False)
+    pad = 2 * first_or_rest(cfg.chunk_size, False)
     feats = torch.cat([feats, torch.zeros(1, feats.size(1), pad)], dim=-1)
     if encode(feats, int(flen[0]) + pad, last=True):
         show()

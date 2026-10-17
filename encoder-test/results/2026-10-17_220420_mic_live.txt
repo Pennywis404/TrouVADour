@@ -1,0 +1,4 @@
+# mic live test, 2026-10-17 22:04, device mps, lookahead 480 ms
+audio 60.1 s | 109 encoder steps | 20.3 ms/step
+
+uh the boon no parent tong

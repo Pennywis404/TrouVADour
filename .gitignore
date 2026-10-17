@@ -17,3 +17,7 @@ data/raw/
 data/audio/
 data-gen/.env
 encoder-test/.env
+
+# Trained weights and run logs stay local (too large for git)
+adapters/**/*.safetensors
+adapters/**/wandb/

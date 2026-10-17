@@ -30,8 +30,17 @@ from pathlib import Path
 MARKER = re.compile(r"‹(\d+|commit)›")
 
 
+def heard_words(word):
+    """A written word as a speech recognizer outputs it: lowercase letters and apostrophes,
+    no punctuation (the streaming FastConformer can only write a-z, ' and space).
+    "Now," -> ["now"]; "middle-ish," -> ["middle", "ish"]; "," -> []."""
+    return [w.strip("'") for w in re.sub(r"[^a-z']+", " ", word.lower()).split() if w.strip("'")]
+
+
 def stream_lines(ex):
-    """[(word, [edit lines emitted right after it])] for one example."""
+    """[(word, [edit lines emitted right after it])] for one example.
+    Words are normalized by heard_words; edits of a word that vanishes (a bare ",")
+    stay on the previous word."""
     out, pending = [], None
     for part in re.split(r"(‹(?:\d+|commit)›)", ex["utterance"]):
         m = MARKER.fullmatch(part)
@@ -43,7 +52,7 @@ def stream_lines(ex):
             else:  # marker before any word: attach to the first word
                 pending = (pending or []) + [line]
             continue
-        for word in part.split():
+        for word in (w for raw in part.split() for w in heard_words(raw)):
             out.append((word, pending or []))
             pending = None
     return out
