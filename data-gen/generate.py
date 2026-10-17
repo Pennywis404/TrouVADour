@@ -13,8 +13,8 @@ Credentials: the Anthropic SDK default chain (ANTHROPIC_API_KEY, or the active
 committed) takes precedence. Optional in .env: TEACHER_MODEL (default
 claude-opus-5-5), TEACHER_EFFORT (low|medium|high|xhigh|max, default medium).
 
-Writes data/examples/raw/<run>/batch_XX.json  (request, raw answer, usage)
-       data/examples/valid.jsonl, data/examples/rejected.jsonl  (appended)
+Writes data/examples/runs/<run>/raw/batch_XX.json  (request, raw answer, usage)
+       data/examples/runs/<run>/valid.jsonl, rejected.jsonl
 """
 import argparse
 import json
@@ -22,6 +22,7 @@ import os
 import random
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import anthropic
@@ -31,9 +32,9 @@ from validate import validate
 HERE = Path(__file__).resolve().parent
 DATA = HERE.parent / "data"
 SEEDS = DATA / "seeds" / "minecraft_msdc.jsonl"
-SYSTEM = HERE / "prompts" / "system_v0.3.txt"
+SYSTEM = HERE / "prompts" / "system_v0.3.1.txt"
 OUT = DATA / "examples"
-SPEC = "v0.3"
+SPEC = "v0.3.1"
 BATCH_SIZE = 20
 MAX_TOKENS = 32000  # 20 short examples + thinking; streamed, so no HTTP timeout
 
@@ -144,6 +145,11 @@ def main():
     ap.add_argument("--batches", type=int, default=5)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--workers", type=int, default=1, help="batches sent to the API at the same time")
+    ap.add_argument("--run", default=None, help="resume this run folder (keeps its batches)")
+    ap.add_argument("--skip", type=int, default=0, help="skip the first N batches (already done)")
+    ap.add_argument("--rebuild", action="store_true",
+                    help="rebuild valid/rejected.jsonl of --run from its raw answers (no API call)")
     args = ap.parse_args()
 
     load_env()
@@ -162,27 +168,58 @@ def main():
         return
 
     client = anthropic.Anthropic()
-    run = time.strftime("%Y%m%d-%H%M%S")
-    raw_dir = OUT / "raw" / run
+    run = args.run or time.strftime("%Y%m%d-%H%M%S")
+    run_dir = OUT / "runs" / run
+    raw_dir = run_dir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
     totals = {"returned": 0, "valid": 0, "rejected": 0, "cost": 0.0, "out_tokens": 0, "cache_read": 0}
 
-    for i, (seeds, kn) in enumerate(zip(batches, knobs), 1):
+    def ask(i, seeds, kn):
+        """One API call (runs in a worker thread); saves the raw answer."""
         user = user_message(kn, seeds)
-        try:
-            msg = call_teacher(client, model, effort, system, user)
-        except anthropic.APIStatusError as e:
-            raise SystemExit(f"batch {i}: API error {e.status_code}: {e.message} (request id {e.request_id})")
-        except anthropic.APIConnectionError as e:
-            raise SystemExit(f"batch {i}: network error: {e}")
-
+        msg = call_teacher(client, model, effort, system, user)
         usage = msg.to_dict()["usage"]
         text = "".join(b.text for b in msg.content if b.type == "text")
         (raw_dir / f"batch_{i:02d}.json").write_text(json.dumps(
             {"knobs": kn, "seed_ids": [s["id"] for s in seeds], "user": user, "answer": text,
              "stop_reason": msg.stop_reason, "usage": usage, "message_id": msg.id},
             ensure_ascii=False, indent=1))
+        return msg, usage, text
 
+    class Saved:  # a raw answer read back from disk, shaped like the bits of a Message we use
+        def __init__(self, raw):
+            self.stop_reason, self.stop_details = raw.get("stop_reason"), None
+
+    if args.rebuild:
+        for name in ("valid.jsonl", "rejected.jsonl"):
+            (run_dir / name).unlink(missing_ok=True)
+        results = []
+        for i, (seeds, kn) in enumerate(zip(batches, knobs), 1):
+            f = raw_dir / f"batch_{i:02d}.json"
+            if f.exists():
+                raw = json.loads(f.read_text())
+                results.append(((i, seeds, kn), (Saved(raw), raw["usage"], raw["answer"])))
+        print(f"rebuilding from {len(results)} raw batches")
+    else:
+        jobs = [(i, seeds, kn) for i, (seeds, kn) in enumerate(zip(batches, knobs), 1)
+                if i > args.skip and not (raw_dir / f"batch_{i:02d}.json").exists()]
+        print(f"{len(jobs)} batches to request")
+        pool = ThreadPoolExecutor(max_workers=args.workers)
+        futures = {pool.submit(ask, *job): job for job in jobs}
+
+        def gather():
+            for fut in as_completed(futures):
+                try:
+                    yield futures[fut], fut.result()
+                except Exception as e:  # any failure (API, network, ...) skips that batch only
+                    yield futures[fut], e
+        results = gather()
+
+    for (i, seeds, kn), res in results:  # validate and write in the main thread, one batch at a time
+        if isinstance(res, Exception):
+            print(f"batch {i}: failed ({type(res).__name__}: {res}); skipped, rerun to fill it", flush=True)
+            continue
+        msg, usage, text = res
         examples = []
         if msg.stop_reason == "refusal":
             print(f"batch {i}: refused ({msg.stop_details}); saved raw, skipped")
@@ -197,7 +234,7 @@ def main():
         seed_text = {s["id"]: s["text"] for s in seeds}
         req = {"scene_type": kn["scene_type"], "disfluency": kn["disfluency"], "complexity": kn["complexity"]}
         valid = rejected = 0
-        with (OUT / "valid.jsonl").open("a") as fv, (OUT / "rejected.jsonl").open("a") as fr:
+        with (run_dir / "valid.jsonl").open("a") as fv, (run_dir / "rejected.jsonl").open("a") as fr:
             for ex in examples:
                 errors, warnings = validate(ex, req)
                 ex["seed_text"] = seed_text.get(ex.get("seed_id"), "")
@@ -220,7 +257,7 @@ def main():
         totals["cache_read"] += usage.get("cache_read_input_tokens") or 0
         print(f"batch {i}: {len(examples)} returned, {valid} valid, {rejected} rejected | "
               f"out {usage['output_tokens']} tok, cache read {usage.get('cache_read_input_tokens') or 0} | "
-              f"${c:.3f} | {kn['scene_type']}, {kn['disfluency']}")
+              f"${c:.3f} | {kn['scene_type']}, {kn['disfluency']}", flush=True)
 
     t = totals
     print(f"\nTOTAL: {t['returned']} returned, {t['valid']} valid ({100 * t['valid'] / max(t['returned'], 1):.0f}%), "
@@ -231,7 +268,7 @@ def main():
               f"(Batch API would halve it)")
     if t["cache_read"] == 0 and len(batches) > 1:
         print("note: no cache reads - the system prompt was not cached")
-    print(f"raw answers: {raw_dir}")
+    print(f"run folder: {run_dir}")
 
 
 if __name__ == "__main__":

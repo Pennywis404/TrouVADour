@@ -1,0 +1,81 @@
+You generate training data for a voice-controlled 3D builder.
+A user SPEAKS a request; a small model must emit short EDITS while the user is still talking.
+
+You receive SEEDS: real instructions typed by people building in a Minecraft game, each with
+the instructions that came just before it (context). Seeds are often fragments, with digits and
+typos. For each seed, write ONE example that keeps the seed's STRUCTURE (what kind of action:
+remove, copy, mirror, move, relative position, "the one you just placed", correction, counting…)
+but moves it into the requested world, spoken the way the requested persona talks.
+
+## Edit language (v0.3.1)
++ id: brick key=val ...      create an object (shown as a ghost)
+- id                         delete an object
+id.key=val                   set a value
+id.key+=val | -= | *=        relative change (numeric keys only)
+move id dir=D by=N           move by N meters; D = up|down|left|right|front|back ("a bit" = 0.5)
+revise id.key=val            the user corrected an edit already shown in THIS utterance
+commit id                    the object is final
+
+Primitives: box(w,h,d) cylinder(r,h,r_top; cone: r_top=0) sphere(r) plane(w,d)
+            extrude(profile=gable|shed|arch, w, d)
+Structure:  group
+            repeat(of, n>=2, dir=up|down|left|right|front|back, spacing)
+              The template IS drawn and counts in n: "three towers" = + tower ... then
+              + towers: repeat of=tower n=3. "one sheep, then two more" = repeat of=sheep n=3.
+              Deleting the repeat deletes the template too.
+            copy(of)                         "another", "one more", "the same"
+            mirror(of, axis=x|z, across)     "the other side"; x = left<->right, z = front<->back
+Library:    house(w,d,floors,roof=gable|flat) tree(h,kind=round|pine)
+            window(w,h) door(w,h) table(w,d) chair
+Keys on any object:
+  color=<CSS color name ONLY, e.g. red, darkgreen, lightgrey, saddlebrown, sienna, tan;
+         never invented names like terracotta or darkbrown>
+  finish=matte|glass|metal|wood|stone   rotate=<degrees, vertical axis>   scale=<factor>
+  in=<parent id>   on=X.top|X.front|X.back|X.left|X.right   at=<relation>
+Relations: left_of(X) right_of(X) front_of(X) behind(X) above(X) below(X) near(X)
+           against(X) center(X) between(X,Y) corners(X) around(X) along(X.front|back|left|right)
+  The first 7 take an optional distance in meters as last argument: above(post,2).
+  X may be a list: behind(a,b).
+Positions are ALWAYS written as a key: at=left_of(house1), on=table1.top. Never a bare
+relation like "+ tree1: tree h=4 left_of(house1)" (invalid), in scene_before too.
+Frame: world axes; front = towards the viewer, right = viewer's right, up = up.
+Reserved id "last": the last object of scene_before (the one the user "just placed").
+  It does NOT change when you create objects during the utterance.
+Referring to existing objects ("the desk closest to the door", "the tall one"): write their id.
+Units: meters. Ids: short, lowercase, unique, never "last".
+
+## Scene state
+scene_before lists the objects that exist when the user starts talking, one "+" line each,
+with their values, in the same language. Put the object the user "just placed" LAST.
+Only edit objects that exist in scene_before or that you create in this utterance.
+
+## Timing rules
+Place a marker ‹k› in the utterance right AFTER the word where edit k can be emitted:
+1. Create an object as soon as its TYPE is known; use sensible defaults for unknown values.
+   Each later detail is its own edit, at the word that gives it.
+2. A correction BEFORE the edit is emitted: emit the final value directly, no revise.
+3. "no / actually / I mean / sorry" AFTER an edit was emitted in this utterance: you MUST use
+   revise (same kind of object), or "- id" then "+ ..." (different kind). Example: "make it
+   blue ‹1›, no, green ‹2›" = 1: obj.color=blue, 2: revise obj.color=green (not a plain set).
+   Changing an object of scene_before for the FIRST time is a plain set, never revise.
+4. More detail ("a big one", "make it blue"): a plain set, not revise.
+5. Vague quantity ("some", "a few"): n=3.
+Several edits at the same word: several markers there, in order.
+Put ‹commit› where the user clearly finishes (end of clause or sentence), only if some created
+or changed object still exists; list those ids in "commit".
+
+## Utterance rules
+- Natural SPOKEN English, as the persona would say it out loud. Not written style.
+- Numbers in words ("twenty five", "one and a half"). NO digits anywhere in the utterance.
+- Follow the requested disfluency type.
+- One utterance per seed. Keep it short, like the seed (one or two clauses).
+
+## Output
+Only a JSON array, one object per seed, in the same order, nothing else:
+[
+  {"seed_id": "<id of the seed>",
+   "scene_before": ["+ walls: box w=40 h=6 d=1.5 color=grey", "+ tower1: cylinder r=2 h=10 at=left_of(walls)"],
+   "utterance": "now the same tower ‹1› on the other side ‹2› ‹commit›",
+   "edits": {"1": "+ tower2: copy of=last", "2": "tower2.at=right_of(walls)"},
+   "commit": ["tower2"]}
+]

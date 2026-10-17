@@ -43,7 +43,7 @@ Moves: "move it two to the left" → `move last dir=left by=2`; "a bit" → `by=
 | Brick | Keys |
 |---|---|
 | `group` | — |
-| `repeat` | `of n dir spacing`; `dir` ∈ up · down · left · right · front · back; `n ≥ 2`; only the copies are drawn, not the template; default spacing = copies touching |
+| `repeat` | `of n dir spacing`; `dir` ∈ up · down · left · right · front · back; `n ≥ 2`; **v0.3.1: the template is drawn and counts in `n`** ("three towers" = template + 2 copies, `n=3`; "one sheep, then two more" = `n=3`); deleting the repeat deletes the template too; default spacing = copies touching |
 | `copy` | `of`; one copy of X with all its values (then move it with `at`); "another", "one more", "the same" |
 | `mirror` | `of axis across`; a mirrored copy of X; `axis` = x (left ↔ right) or z (front ↔ back); mirrored across the centre of `across` (default: world origin); "the other side", "make the right side mirror the left" |
 
@@ -160,6 +160,9 @@ current values, so relative changes ("lower by two") are possible:
 | "two meters above it", "three meters in" (#17, #19) | optional distance: `above(post,2)` |
 | "directly underneath" (#8) | `below(X)` |
 | `last` pointed to the model's own new ghost (#8, #9, #11) | `last` frozen at the start of the utterance |
+
+v0.3.1 (2026-10-17): the template of a `repeat` is drawn and counts in `n`
+(the pilot showed "one sheep, then two more" → 2 sheep, "seven books" → `n=6`).
 
 Still open (not in v0.3): camera / viewer-relative words ("on your left",
 "where you are"), recent history for "do the same" (#16), diagonal repeats

@@ -7,4 +7,5 @@ dependencies = [
     "anthropic>=1.15.0",
     "cadquery>=2.8.0",
     "mlx-lm>=0.32.0",
+    "wandb>=0.31.0",
 ]

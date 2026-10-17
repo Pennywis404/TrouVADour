@@ -16,3 +16,4 @@ wheels/
 data/raw/
 data/audio/
 data-gen/.env
+encoder-test/.env

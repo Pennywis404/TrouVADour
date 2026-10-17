@@ -84,9 +84,9 @@ export class Scene {
   bbox(obj) {
     if (obj.brick === "repeat") {
       const tmpl = this.objects.get(obj.of);
-      if (!tmpl || !obj.copies.length) return { min: obj.pos, max: obj.pos };
+      if (!tmpl) return { min: obj.pos, max: obj.pos };
       const half = this.size(tmpl).map((v) => v / 2);
-      return union(obj.copies.map((c) => ({ min: sub(c, half), max: add(c, half) })));
+      return union([this.bbox(tmpl), ...obj.copies.map((c) => ({ min: sub(c, half), max: add(c, half) }))]);
     }
     if (obj.brick === "group") {
       const kids = this.children(obj.id);
@@ -112,6 +112,11 @@ export class Scene {
   shift(obj, delta) {
     obj.pos = add(obj.pos, delta);
     if (obj.copies) obj.copies = obj.copies.map((c) => add(c, delta));
+    if (obj.brick === "repeat") {
+      if (obj.base) obj.base = add(obj.base, delta);
+      const tmpl = this.objects.get(obj.of);
+      if (tmpl) this.shift(tmpl, delta); // the template is part of the repeat (v0.3.1)
+    }
     for (const c of this.children(obj.id)) this.shift(c, delta);
   }
 
@@ -201,8 +206,17 @@ export class Scene {
     this.setCenter(obj, this.facePos(t, face, this.size(obj), obj.brick));
   }
 
-  /** Recompute the copy positions of a repeat. */
+  /** Recompute a repeat: the template takes the first of the n positions (v0.3.1). */
   layoutRepeat(rep) {
+    this.computeRepeat(rep);
+    const tmpl = this.objects.get(rep.of);
+    if (!tmpl || !rep.copies.length) return;
+    this.setCenter(tmpl, rep.copies[0]);
+    rep.copies = rep.copies.slice(1);
+  }
+
+  /** The n positions of a repeat (template included), stored in rep.copies. */
+  computeRepeat(rep) {
     const tmpl = this.objects.get(rep.of);
     if (!tmpl) { this.warn(`repeat ${rep.id}: unknown template ${rep.of}`); rep.copies = []; return; }
     const [w, h, d] = this.size(tmpl);
@@ -265,7 +279,7 @@ export class Scene {
     this.objects.set(id, obj);
     if (brick === "repeat") {
       const tmpl = this.get(kv.of);
-      if (tmpl) { tmpl.hiddenBy = id; obj.of = tmpl.id; } else this.warn(`repeat ${id}: unknown template ${kv.of}`);
+      if (tmpl) { tmpl.templateOf = id; obj.of = tmpl.id; } else this.warn(`repeat ${id}: unknown template ${kv.of}`);
       obj.copies = [];
     }
     this.freePlace(obj);
@@ -280,18 +294,24 @@ export class Scene {
     const orig = this.get(kv.of);
     if (!orig) { this.warn(`${kind} ${id}: unknown object ${kv.of}`); return; }
     const clone = (o, newId, parent) => {
-      const c = structuredClone({ ...o, id: newId, parent, state, hiddenBy: undefined });
+      const c = structuredClone({ ...o, id: newId, parent, state, templateOf: undefined });
       this.objects.set(newId, c);
       for (const child of this.children(o.id)) clone(child, `${newId}__${child.id}`, newId);
       return c;
     };
     const root = clone(orig, id, orig.parent);
+    if (root.brick === "repeat" && this.objects.get(root.of)) {
+      const t = clone(this.objects.get(root.of), `${id}__${root.of}`, this.objects.get(root.of).parent);
+      t.templateOf = id;
+      root.of = t.id;
+    }
     for (const [k, v] of Object.entries(kv)) if (!["at", "on", "in", "of", "axis", "across"].includes(k)) root.p[k] = value(k, v);
     if (kind === "mirror") {
       const axis = kv.axis === "z" ? 2 : 0;
       const across = kv.across ? this.get(kv.across) : null;
       const c = across ? this.center(across)[axis] : 0;
-      for (const o of [root, ...this.descendants(id)]) {
+      const tmplClone = root.brick === "repeat" ? this.objects.get(root.of) : null;
+      for (const o of [root, ...this.descendants(id), ...(tmplClone ? [tmplClone, ...this.descendants(tmplClone.id)] : [])]) {
         o.pos[axis] = 2 * c - o.pos[axis];
         if (o.copies) o.copies = o.copies.map((p) => { const q = [...p]; q[axis] = 2 * c - q[axis]; return q; });
       }
@@ -318,8 +338,12 @@ export class Scene {
       v = op === "+=" ? cur + v : op === "-=" ? cur - v : cur * v;
     }
     obj.p[key] = v;
-    if (obj.brick === "repeat") this.layoutRepeat(obj);
-    if (obj.hiddenBy && this.objects.get(obj.hiddenBy)) this.layoutRepeat(this.objects.get(obj.hiddenBy));
+    if (obj.brick === "repeat") {
+      this.layoutRepeat(obj);
+      const tmpl = this.objects.get(obj.of);
+      if (tmpl) tmpl.state = "ghost";
+    }
+    if (obj.templateOf && this.objects.get(obj.templateOf)) this.layoutRepeat(this.objects.get(obj.templateOf));
     if (SIZE_KEYS.has(key) && obj.brick !== "repeat") {
       const after = this.bbox(obj).min[1];
       this.shift(obj, [0, before - after, 0]); // keep it resting where it was
@@ -338,7 +362,8 @@ export class Scene {
   remove(id) {
     const obj = this.get(id);
     if (!obj) { this.warn(`delete ${id}: unknown object`); return; }
-    for (const o of [obj, ...this.descendants(obj.id)]) this.objects.delete(o.id);
+    const tmpl = obj.brick === "repeat" ? this.objects.get(obj.of) : null;
+    for (const o of [obj, ...this.descendants(obj.id), ...(tmpl ? [tmpl, ...this.descendants(tmpl.id)] : [])]) this.objects.delete(o.id);
     if (this.last === obj.id) this.last = null;
   }
 
@@ -346,7 +371,8 @@ export class Scene {
     for (const id of ids) {
       const obj = this.get(id);
       if (!obj) continue;
-      for (const o of [obj, ...this.descendants(obj.id)]) { o.state = "solid"; o.flash = false; }
+      const tmpl = obj.brick === "repeat" ? this.objects.get(obj.of) : null;
+      for (const o of [obj, ...this.descendants(obj.id), ...(tmpl ? [tmpl, ...this.descendants(tmpl.id)] : [])]) { o.state = "solid"; o.flash = false; }
     }
   }
 

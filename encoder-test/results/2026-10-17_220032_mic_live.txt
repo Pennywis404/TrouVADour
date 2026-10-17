@@ -1,0 +1,4 @@
+# mic live test, 2026-10-17 22:00, device mps, lookahead 480 ms
+audio 9.3 s | 16 encoder steps | 21.5 ms/step
+
+make a ped forty millimeters by twenty five millimeters thick with two five mill holes spaced twenty four millimeters apart no make it

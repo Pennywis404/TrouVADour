@@ -33,6 +33,10 @@
   .marker { display: inline-block; font-size: 11px; line-height: 1; padding: 3px 5px; border-radius: 4px; background: #eef0f3; color: var(--muted); vertical-align: middle; }
   .marker.done { background: var(--accent); color: #fff; }
   #controls { display: flex; gap: 6px; }
+  #live { display: flex; gap: 6px; margin-top: 8px; align-items: center; }
+  #live[hidden] { display: none; }
+  #liveInput { flex: 1; font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; }
+  #liveToggle.on, #mic.on { background: var(--accent); color: #fff; border-color: var(--accent); }
   #view { position: relative; min-height: 0; }
   canvas { width: 100%; height: 100%; display: block; }
   #legend { position: absolute; left: 10px; bottom: 10px; background: #fffd; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
@@ -73,6 +77,13 @@
       <span style="flex:1"></span>
       <button id="prev" title="↑">↑ previous</button>
       <button id="after" title="↓">↓ next example</button>
+      <button id="liveToggle" title="talk to the trained model">● live</button>
+    </div>
+    <div id="live" hidden>
+      <select id="liveStart"><option value="empty">start from an empty scene</option><option value="example">start from this example's scene</option></select>
+      <input id="liveInput" placeholder="type a request, each space sends a word…" autocomplete="off">
+      <button id="mic">🎤 speak</button>
+      <span id="liveStatus" class="muted"></span>
     </div>
   </div>
   <div id="view">

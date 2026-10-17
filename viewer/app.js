@@ -1,11 +1,13 @@
 // Viewer UI: lists examples, steps through an utterance word by word, renders the scene with three.js.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { Player } from "./interpreter.js";
+import { Player, Scene } from "./interpreter.js";
 
 const DATASETS = {
-  "Opus pilot · valid": "../data/examples/valid.jsonl",
-  "Opus pilot · rejected": "../data/examples/rejected.jsonl",
+  "Opus v0.3.1 (training data) · valid": "../data/examples/runs/20261017-174314/valid.jsonl",
+  "Opus v0.3.1 (training data) · rejected": "../data/examples/runs/20261017-174314/rejected.jsonl",
+  "Opus pilot v0.3 · valid": "../data/examples/runs/20261016-174817/valid.jsonl",
+  "Opus pilot v0.3 · rejected": "../data/examples/runs/20261016-174817/rejected.jsonl",
   "Transposition test (20)": "../data-gen/transpose/minecraft_01.json",
 };
 const DEFAULT_COLORS = {
@@ -148,9 +150,9 @@ function build(item) {
   return g;
 }
 
-function draw() {
+function draw(sceneModel = current.player.scene) {
   world.clear();
-  for (const item of current.player.scene.drawables()) {
+  for (const item of sceneModel.drawables()) {
     try { world.add(build(item)); } catch (e) { console.warn("cannot draw", item, e); }
   }
 }
@@ -251,12 +253,134 @@ $("end").addEventListener("click", end);
 $("prev").addEventListener("click", () => current && select(Math.max(0, current.index - 1)));
 $("after").addEventListener("click", () => current && select(Math.min(examples.length - 1, current.index + 1)));
 addEventListener("keydown", (e) => {
-  if (!current || e.target.tagName === "SELECT") return;
+  if (!current || e.target.tagName === "SELECT" || e.target.tagName === "INPUT" || live) return;
   if (e.key === "ArrowRight") step();
   else if (e.key === " ") { e.preventDefault(); play(); }
   else if (e.key === "ArrowDown") select(Math.min(examples.length - 1, current.index + 1));
   else if (e.key === "ArrowUp") select(Math.max(0, current.index - 1));
   else if (e.key === "r") reset();
+});
+
+// ---------- live mode: words go to the trained model (data-gen/live_server.py) ----------
+let live = null; // { scene, tokens: [{type, text|key}], sent: number, queue: Promise }
+
+async function api(path, body) {
+  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  return res.json();
+}
+
+function renderLive() {
+  $("utterance").innerHTML = live.tokens.map((t) => t.type === "marker"
+    ? `<span class="marker done">${esc(t.key)}</span>` : `<span class="word done">${esc(t.text)}</span>`).join(" ") || "<span class=muted>say or type something…</span>";
+  $("edits").innerHTML = live.lines.map((l) => `<li class="on"><code>${esc(l)}</code></li>`).join("") || "<li class=muted>none yet</li>";
+  const log = live.scene.log;
+  $("log").innerHTML = log.length ? log.map((l) => `<li>${esc(l)}</li>`).join("") : "<li class=muted>none</li>";
+  draw(live.scene);
+}
+
+async function startLive() {
+  stop();
+  const fromExample = $("liveStart").value === "example" && current;
+  const sceneLines = fromExample ? current.ex.scene_before.filter((l) => typeof l === "string") : [];
+  const scene = new Scene();
+  for (const l of sceneLines) scene.apply(l, "solid");
+  scene.frozen = true;
+  live = { scene, tokens: [], lines: [], sent: 0, queue: Promise.resolve(), times: [] };
+  $("liveToggle").classList.add("on");
+  $("live").hidden = false;
+  $("liveInput").value = "";
+  $("liveInput").focus();
+  $("seed").textContent = "live";
+  $("scene").innerHTML = sceneLines.map((l) => `<code>${esc(l)}</code>`).join("<br>") || "<span class=muted>empty</span>";
+  try {
+    await api("/api/reset", { scene_before: sceneLines });
+    $("liveStatus").textContent = "model ready";
+  } catch (e) {
+    $("liveStatus").textContent = "no model server: run data-gen/live_server.py";
+  }
+  renderLive();
+}
+
+function stopLive() {
+  live = null;
+  stopMic();
+  $("liveToggle").classList.remove("on");
+  $("live").hidden = true;
+  if (current) select(current.index);
+}
+
+/** Send one word to the model, apply what it returns. Words are queued so their order is kept. */
+function feed(word) {
+  if (!live || !word) return;
+  const session = live;
+  session.queue = session.queue.then(async () => {
+    if (live !== session) return;
+    session.tokens.push({ type: "word", text: word });
+    try {
+      const { edits, seconds } = await api("/api/feed", { word });
+      session.times.push(seconds);
+      for (const line of edits) {
+        if (line.startsWith("commit ")) {
+          session.scene.commit(line.slice(7).split(",").map((x) => x.trim()));
+          session.tokens.push({ type: "marker", key: "commit" });
+        } else {
+          session.scene.apply(line);
+          session.tokens.push({ type: "marker", key: String(session.lines.length + 1) });
+        }
+        session.lines.push(line);
+      }
+      const avg = session.times.reduce((a, b) => a + b, 0) / session.times.length;
+      $("liveStatus").textContent = `${seconds.toFixed(2)} s for "${word}" · avg ${avg.toFixed(2)} s/word`;
+    } catch (e) {
+      $("liveStatus").textContent = String(e.message);
+    }
+    if (live === session) renderLive();
+  });
+}
+
+// typed input: every completed word (followed by a space) is sent
+$("liveInput").addEventListener("input", (e) => {
+  if (!live) return;
+  const words = e.target.value.split(/\s+/);
+  const complete = /\s$/.test(e.target.value) ? words.filter(Boolean) : words.slice(0, -1).filter(Boolean);
+  while (live.sent < complete.length) feed(complete[live.sent++]);
+});
+$("liveInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && live) {
+    const words = e.target.value.split(/\s+/).filter(Boolean);
+    while (live.sent < words.length) feed(words[live.sent++]);
+  }
+});
+$("liveToggle").addEventListener("click", () => (live ? stopLive() : startLive()));
+$("liveStart").addEventListener("change", () => live && startLive());
+
+// microphone: Chrome's speech recognition; a word is sent once the next one has been heard (it is stable)
+let rec = null;
+function stopMic() { if (rec) { rec.onend = null; rec.stop(); rec = null; } $("mic").classList.remove("on"); }
+$("mic").addEventListener("click", () => {
+  if (rec) return stopMic();
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { $("liveStatus").textContent = "no speech recognition in this browser (use Chrome)"; return; }
+  rec = new SR();
+  Object.assign(rec, { continuous: true, interimResults: true, lang: "en-US" });
+  let heard = 0; // words already sent, counted over the whole session
+  let base = 0;  // words in finished results
+  rec.onresult = (ev) => {
+    const finals = [], interim = [];
+    for (let i = 0; i < ev.results.length; i++) {
+      const words = ev.results[i][0].transcript.trim().split(/\s+/).filter(Boolean);
+      (ev.results[i].isFinal ? finals : interim).push(...words);
+    }
+    const all = [...finals, ...interim];
+    const stable = interim.length ? all.slice(0, -1) : all; // the last interim word may still change
+    while (heard < stable.length) feed(stable[heard++].toLowerCase().replace(/[.?!]$/, ""));
+    $("liveInput").value = all.join(" ");
+    base = finals.length;
+  };
+  rec.onend = () => { if (rec) { heard = 0; rec.start(); } }; // keep listening; a new session restarts the count
+  rec.start();
+  $("mic").classList.add("on");
 });
 
 resize();
