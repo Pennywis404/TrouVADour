@@ -1,0 +1,58 @@
+step 25/949  train loss 1.180  1.26 s/step
+step 50/949  train loss 0.418  1.29 s/step
+step 75/949  train loss 0.357  1.27 s/step
+step 100/949  train loss 0.328  1.26 s/step
+step 125/949  train loss 0.324  1.25 s/step
+step 150/949  train loss 0.291  1.26 s/step
+step 175/949  train loss 0.313  1.25 s/step
+step 200/949  train loss 0.292  1.25 s/step
+  valid loss 0.271 | word acc 84% | edit recall 10% | exact 0% on 5  (saved)
+step 225/949  train loss 0.265  1.35 s/step
+step 250/949  train loss 0.231  1.35 s/step
+step 275/949  train loss 0.243  1.35 s/step
+step 300/949  train loss 0.262  1.36 s/step
+step 325/949  train loss 0.253  1.36 s/step
+step 350/949  train loss 0.238  1.35 s/step
+step 375/949  train loss 0.223  1.36 s/step
+step 400/949  train loss 0.214  1.36 s/step
+  valid loss 0.226 | word acc 85% | edit recall 20% | exact 20% on 5  (saved)
+step 425/949  train loss 0.193  1.40 s/step
+step 450/949  train loss 0.219  1.39 s/step
+step 475/949  train loss 0.192  1.39 s/step
+step 500/949  train loss 0.165  1.39 s/step
+step 525/949  train loss 0.140  1.38 s/step
+step 550/949  train loss 0.157  1.38 s/step
+step 575/949  train loss 0.132  1.41 s/step
+step 600/949  train loss 0.134  1.41 s/step
+  valid loss 0.224 | word acc 85% | edit recall 30% | exact 20% on 5  (saved)
+step 625/949  train loss 0.125  1.43 s/step
+step 650/949  train loss 0.121  1.43 s/step
+step 675/949  train loss 0.136  1.43 s/step
+step 700/949  train loss 0.141  1.42 s/step
+step 725/949  train loss 0.139  1.42 s/step
+step 750/949  train loss 0.139  1.42 s/step
+step 775/949  train loss 0.135  1.41 s/step
+step 800/949  train loss 0.132  1.40 s/step
+  valid loss 0.214 | word acc 84% | edit recall 20% | exact 20% on 5  (saved)
+step 825/949  train loss 0.120  1.42 s/step
+step 850/949  train loss 0.128  1.42 s/step
+step 875/949  train loss 0.110  1.41 s/step
+step 900/949  train loss 0.124  1.41 s/step
+step 925/949  train loss 0.114  1.40 s/step
+  valid loss 0.210 | word acc 89% | edit recall 27% | exact 25% on 20  (saved)
+
+example (word: gold | predicted):
+     alright: <wait> | <wait>
+        last: <wait> | <wait>
+      flower: + flower5: sphere r=0.2 at=behind(last) | <wait>   <-- differs
+           a: <wait> | <wait>
+      yellow: <wait> | <wait>
+         one: flower5.color=yellow | + flower2: sphere r=0.2 color=yellow   <-- differs
+         one: <wait> | <wait>
+          no: <wait> | <wait>
+         two: <wait> | <wait>
+      meters: <wait> | <wait>
+      behind: <wait> | <wait>
+        that: <wait> | <wait>
+         one: flower5.at=behind(last,2) ; commit flower5 | flower2.at=behind(flower1,2) ; commit flower2   <-- differs
+done in 23.0 min -> /Users/theoollier/Documents/Project/voice-cad/adapters/audio-build

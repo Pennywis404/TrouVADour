@@ -1,0 +1,20 @@
+{
+  "epochs": 2,
+  "steps": 949,
+  "batch": 4,
+  "lr": 0.0001,
+  "eval_every": 200,
+  "eval_n": 20,
+  "projector": "/Users/theoollier/Documents/Project/voice-cad/adapters/projector-hear/projector.safetensors",
+  "out": "/Users/theoollier/Documents/Project/voice-cad/adapters/audio-build",
+  "overfit": 0,
+  "no_wandb": false,
+  "seed": 0,
+  "best_valid_loss": 0.20975874708249018,
+  "final": {
+    "val_loss": 0.20975874708249018,
+    "word_acc": 0.8881578947368421,
+    "edit_recall": 0.2702702702702703,
+    "exact": 0.25
+  }
+}

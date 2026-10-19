@@ -1,0 +1,162 @@
+"""Live demo server for the AUDIO model: serves the viewer, receives encoder frames word by word
+(from live_mic.py), runs projector + Qwen + LoRA, and lets the viewer poll the edits.
+
+Usage (from the project root):
+  .venv/bin/python audio-bridge/live_server_audio.py [--adapter adapters/audio-build]
+  then open http://127.0.0.1:8765/viewer/ , press "live", and run live_mic.py in another terminal.
+
+API (JSON):
+  POST /api/reset   {"scene_before": [...]}                  -> {"ok": true, "audio": true}
+  POST /api/frames  {"frames": <base64 float16 (n,512)>, "n": n, "word": "towers"}
+                                                             -> {"edits": [...], "seconds": 0.2}
+  GET  /api/events?since=i                                   -> {"events": [{"word", "edits", "seconds"}, ...]}
+"""
+import argparse
+import base64
+import json
+import threading
+import time
+from functools import partial
+from http.server import HTTPServer, SimpleHTTPRequestHandler
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import mlx.core as mx
+import mlx.nn as nn
+import numpy as np
+from mlx_lm import load
+from mlx_lm.generate import generate_step
+from mlx_lm.models.cache import make_prompt_cache, trim_prompt_cache
+
+ROOT = Path(__file__).resolve().parent.parent
+BASE_MODEL = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+STACK = 2
+lock = threading.Lock()
+
+
+class Projector(nn.Module):  # same as c4_hear.py / c5_build.py
+    def __init__(self, enc_dim, llm_dim):
+        super().__init__()
+        self.fc1 = nn.Linear(enc_dim * STACK, llm_dim)
+        self.fc2 = nn.Linear(llm_dim, llm_dim)
+
+    def __call__(self, frames):
+        t = frames.shape[0] // STACK * STACK
+        return self.fc2(nn.gelu(self.fc1(frames[:t].reshape(t // STACK, -1))))
+
+
+class AudioStream:
+    """Same streaming format as training (c5_data.py): per word, "|" + new audio vectors + " ->"."""
+
+    def __init__(self, adapter, use_cache=True):
+        self.model, self.tok = load(BASE_MODEL, adapter_path=adapter)
+        self.proj = Projector(512, self.model.args.hidden_size)
+        self.proj.load_weights(str(Path(adapter) / "projector.safetensors"))
+        self.embed = self.model.model.embed_tokens
+        self.dtype = self.embed(mx.array([0])).dtype
+        self.bar = self.embed(mx.array(self.tok.encode("|")))
+        self.arrow = self.embed(mx.array(self.tok.encode(" ->")))
+        self.use_cache = use_cache
+        self.reset([])
+
+    def reset(self, scene_lines):
+        scene = "<scene>\n" + "".join(f"{l}\n" for l in scene_lines) + "</scene>\n"
+        # Without cache: the whole context is re-read at every word (time grows with the conversation).
+        # With cache: only what is new goes through the model; `pending` = context not yet in the cache.
+        self.ctx = self.embed(mx.array(self.tok.encode(scene)))
+        self.pending = self.ctx
+        self.cache = make_prompt_cache(self.model)
+        self.frames = np.zeros((0, 512), dtype=np.float32)
+        self.vectors_given = 0
+        self.events = []
+
+    def feed(self, frames, word):
+        """New encoder frames since the last word, ending with `word`: returns the edits."""
+        self.frames = np.concatenate([self.frames, frames.astype(np.float32)])
+        n_vec = len(self.frames) // STACK  # an odd last frame waits for its pair
+        new = self.frames[self.vectors_given * STACK: n_vec * STACK]
+        self.vectors_given = n_vec
+        audio = self.proj(mx.array(new)).astype(self.dtype) if len(new) else self.bar[:0]
+        chunk = mx.concatenate([self.pending if self.use_cache else self.ctx, self.bar, audio, self.arrow])
+        if self.use_cache:
+            kept = self.cache[0].offset + chunk.shape[0]  # cache length once the chunk is read
+            steps = generate_step(mx.array([], dtype=mx.uint32), self.model, input_embeddings=chunk,
+                                  prompt_cache=self.cache, max_tokens=128)
+        else:
+            self.ctx = chunk
+            steps = generate_step(mx.array([], dtype=mx.uint32), self.model, input_embeddings=chunk, max_tokens=128)
+        out = []
+        for token, _ in steps:
+            out.append(token.item() if hasattr(token, "item") else token)
+            if "\n" in self.tok.decode(out[-1:]):
+                break
+        text = self.tok.decode(out)
+        line = text.split("\n")[0].strip() if "\n" in text else "<wait>"
+        edits = [] if line in ("", "<wait>") else [e.strip() for e in line.split(" ; ") if e.strip()]
+        answer = self.embed(mx.array(self.tok.encode(" " + (" ; ".join(edits) or "<wait>") + "\n")))
+        if self.use_cache:
+            # drop the tokens the model generated (the raw answer), keep the canonical one for the next
+            # word: the context stays exactly as in training (same as the no-cache path)
+            trim_prompt_cache(self.cache, self.cache[0].offset - kept)
+            self.pending = answer
+        else:
+            self.ctx = mx.concatenate([self.ctx, answer])
+        return edits
+
+
+class Handler(SimpleHTTPRequestHandler):
+    model: AudioStream = None
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        if url.path == "/api/events":
+            since = int(parse_qs(url.query).get("since", ["0"])[0])
+            return self.reply({"events": self.model.events[since:]})
+        return super().do_GET()
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        with lock:
+            if self.path == "/api/reset":
+                self.model.reset(body.get("scene_before", []))
+                return self.reply({"ok": True, "audio": True})
+            if self.path == "/api/frames":
+                t0 = time.time()
+                frames = np.frombuffer(base64.b64decode(body["frames"]), dtype=np.float16).reshape(int(body["n"]), 512)
+                edits = self.model.feed(frames, body.get("word", ""))
+                ev = {"word": body.get("word", ""), "edits": edits, "seconds": round(time.time() - t0, 3)}
+                self.model.events.append(ev)
+                print(f"{ev['word']:>12} -> {' ; '.join(edits) or '<wait>'}   ({ev['seconds']} s)", flush=True)
+                return self.reply(ev)
+            if self.path == "/api/feed":
+                return self.reply({"edits": [], "seconds": 0, "error": "audio server: speak into live_mic.py"})
+        self.send_error(404)
+
+    def reply(self, data):
+        raw = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--adapter", default=str(ROOT / "adapters/audio-build"))
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--no-cache", action="store_true", help="re-read the whole context at every word (old behaviour)")
+    args = ap.parse_args()
+    print(f"loading {BASE_MODEL} + {args.adapter} (audio, {'no cache' if args.no_cache else 'KV cache'})")
+    Handler.model = AudioStream(args.adapter, use_cache=not args.no_cache)
+    server = HTTPServer(  # one thread: MLX runs only in the thread that loaded the model
+        ("127.0.0.1", args.port), partial(Handler, directory=str(ROOT)))
+    print(f"open http://127.0.0.1:{args.port}/viewer/ , press 'live', then run live_mic.py")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

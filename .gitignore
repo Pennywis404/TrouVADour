@@ -15,6 +15,7 @@ wheels/
 # Datasets: raw sources and generated audio stay local (re-downloadable)
 data/raw/
 data/audio/
+.env
 data-gen/.env
 encoder-test/.env
 

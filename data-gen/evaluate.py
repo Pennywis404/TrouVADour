@@ -6,13 +6,17 @@ Usage (from data-gen/):
 
 Metrics:
   edit recall / precision  gold edit lines found / predicted lines that are right (exact text)
+  lenient recall / prec.   same, but only the action and the object must match (values ignored,
+                           new objects may get another name): see lenient_found
   on time                  of the found lines, emitted within 1 word of the gold word
   exact examples           every edit right, at the right word
   valid                    predicted example passes validate.py
   latency                  seconds per word
+  format failures          answers that never reached a newline (counted as <wait>)
 """
 import argparse
 import json
+import re
 import time
 from pathlib import Path
 
@@ -37,6 +41,43 @@ def predicted_example(ex, preds):
     return {"scene_before": ex["scene_before"], "utterance": " ".join(words), "edits": edits, "commit": commit}
 
 
+def edit_key(line):
+    """(op, detail, target) of an edit line, ignoring its values.
+    "+ pot1: cylinder r=0.3" -> ("+", "cylinder", "pot1");  "pot1.scale=1.5" -> ("set", "scale", "pot1");
+    "revise pot1.r=2" counts as a set, "revise pot1 dir=up by=1" as a move; "commit a, b" -> ("commit", "", (a, b))."""
+    line = line.removeprefix("revise ")
+    if line.startswith("commit "):
+        return "commit", "", tuple(sorted(t.strip() for t in line[7:].split(",") if t.strip()))
+    for op, pattern in (("+", r"\+ (\w+): (\w+)"), ("-", r"- (\w+)()"), ("move", r"(?:move )?(\w+)() dir="),
+                        ("set", r"(\w+)\.(\w+)\s*[-+*]?=")):
+        m = re.match(pattern, line)
+        if m:
+            return op, m[2], m[1]
+    return "?", "", line
+
+
+def lenient_found(gold_lines, pred_lines):
+    """Gold edits matched by a prediction with the same action on the same object, values ignored.
+    New objects may be named freely: each gold "+ name: kind" is paired with the first unpaired
+    predicted "+ other: kind", and later references to name are read as other."""
+    gold, pred = [edit_key(l) for l in gold_lines], [edit_key(l) for l in pred_lines]
+    names, taken = {}, set()
+    for op, kind, name in gold:
+        if op == "+":
+            other = next((p for i, p in enumerate(pred) if p[:2] == ("+", kind) and i not in taken), None)
+            if other:
+                taken.add(pred.index(other))
+                names[name] = other[2]
+    unused, found = list(pred), 0
+    for op, detail, target in gold:
+        target = (tuple(sorted(names.get(t, t) for t in target)) if op == "commit"
+                  else names.get(target, target))
+        if (op, detail, target) in unused:
+            unused.remove((op, detail, target))
+            found += 1
+    return found
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("data_dir")
@@ -48,7 +89,7 @@ def main():
     examples = [json.loads(l) for l in (Path(args.data_dir) / "test_examples.jsonl").read_text().splitlines()]
     examples = examples[:args.limit] if args.limit else examples
     sm = StreamModel(args.model, args.adapter)
-    gold_n = pred_n = found = on_time = exact = valid = n_words = 0
+    gold_n = pred_n = found = on_time = exact = valid = n_words = lenient = failures = 0
     elapsed = 0.0
     out_rows = []
     for i, ex in enumerate(examples, 1):
@@ -77,6 +118,8 @@ def main():
             else:
                 ex_ok = False
         exact += ex_ok
+        lenient += lenient_found([l for l, _ in gold_pos], [l for l, _ in pred_pos])
+        failures += sm.format_failures
         errors, _ = validate(predicted_example(ex, preds), None)
         valid += not errors
         out_rows.append({"utterance": ex["utterance"], "gold": [l for l, _ in gold_pos],
@@ -87,10 +130,13 @@ def main():
     print(f"\n== {args.adapter or 'base model (no LoRA)'} on {n} test examples")
     print(f"edit recall     {100 * found / max(gold_n, 1):.0f}%  ({found}/{gold_n})")
     print(f"edit precision  {100 * found / max(pred_n, 1):.0f}%  ({found}/{pred_n})")
+    print(f"lenient recall  {100 * lenient / max(gold_n, 1):.0f}%  ({lenient}/{gold_n})")
+    print(f"lenient prec.   {100 * lenient / max(pred_n, 1):.0f}%  ({lenient}/{pred_n})")
     print(f"on time (±1)    {100 * on_time / max(found, 1):.0f}% of the found edits")
     print(f"exact examples  {100 * exact / n:.0f}%  ({exact}/{n})")
     print(f"valid           {100 * valid / n:.0f}%  ({valid}/{n})")
     print(f"latency         {elapsed / max(n_words, 1):.2f} s per word")
+    print(f"format failures {failures} of {n_words} words")
     name = Path(args.adapter).name if args.adapter else "base"
     report = Path(args.data_dir) / f"eval_{name}.jsonl"
     report.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in out_rows) + "\n")

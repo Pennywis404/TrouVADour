@@ -1,0 +1,14 @@
+{
+  "base_model": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+  "stack": 2,
+  "enc_dim": 512,
+  "llm_dim": 2560,
+  "prefix": "<audio>",
+  "suffix": "</audio>\n",
+  "steps": 712,
+  "batch": 8,
+  "lr": 0.0005,
+  "best_valid_loss": 0.15123253581779345,
+  "final_valid_wer": 0.03800786369593709,
+  "frames": "FastConformer 480 ms lookahead, ElevenLabs v3 audio"
+}

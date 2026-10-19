@@ -4,6 +4,8 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Player, Scene } from "./interpreter.js";
 
 const DATASETS = {
+  "Audio model · test (predicted)": "../data/examples/audio_build_test_pred.jsonl",
+  "Test set · gold": "../data/train/20261017-174314-norm/test_examples.jsonl",
   "Opus v0.3.1 (training data) · valid": "../data/examples/runs/20261017-174314/valid.jsonl",
   "Opus v0.3.1 (training data) · rejected": "../data/examples/runs/20261017-174314/rejected.jsonl",
   "Opus pilot v0.3 · valid": "../data/examples/runs/20261016-174817/valid.jsonl",
@@ -294,15 +296,47 @@ async function startLive() {
   $("seed").textContent = "live";
   $("scene").innerHTML = sceneLines.map((l) => `<code>${esc(l)}</code>`).join("<br>") || "<span class=muted>empty</span>";
   try {
-    await api("/api/reset", { scene_before: sceneLines });
-    $("liveStatus").textContent = "model ready";
+    const r = await api("/api/reset", { scene_before: sceneLines });
+    $("liveStatus").textContent = r.audio ? "audio model ready: speak into live_mic.py" : "model ready";
+    if (r.audio) pollAudio(live);
   } catch (e) {
     $("liveStatus").textContent = "no model server: run data-gen/live_server.py";
   }
   renderLive();
 }
 
+/** Audio server: the mic client sends the words; the viewer polls the edits and applies them. */
+function pollAudio(session) {
+  let since = 0;
+  session.poll = setInterval(async () => {
+    if (live !== session) return clearInterval(session.poll);
+    if (session.polling) return; // the server can take longer than 300 ms: never two requests at once
+    session.polling = true;
+    const res = await fetch(`/api/events?since=${since}`).then((x) => x.json()).catch(() => null);
+    session.polling = false;
+    if (!res || !res.events.length || live !== session) return;
+    for (const ev of res.events) {
+      session.tokens.push({ type: "word", text: ev.word });
+      session.times.push(ev.seconds);
+      for (const line of ev.edits) {
+        if (line.startsWith("commit ")) {
+          session.scene.commit(line.slice(7).split(",").map((x) => x.trim()));
+          session.tokens.push({ type: "marker", key: "commit" });
+        } else {
+          session.scene.apply(line);
+          session.tokens.push({ type: "marker", key: String(session.lines.length + 1) });
+        }
+        session.lines.push(line);
+      }
+    }
+    since += res.events.length;
+    $("liveStatus").textContent = `audio model · ${since} words heard`;
+    renderLive();
+  }, 300);
+}
+
 function stopLive() {
+  if (live?.poll) clearInterval(live.poll);
   live = null;
   stopMic();
   $("liveToggle").classList.remove("on");
