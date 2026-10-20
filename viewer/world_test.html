@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>World look test</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #9cc7e8; font: 14px system-ui, sans-serif; }
+  #label { position: fixed; left: 16px; top: 12px; color: #fff; text-shadow: 0 1px 3px #0008; }
+  #label b { font-size: 18px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="label"><b>Look test</b> · Kenney castle + nature kits (CC0) · no model involved · drag to orbit · R = rebuild</div>
+<script type="module">
+// Look test only: places game-ready assets by hand, with sky, sun, shadows and fog,
+// to judge how a voice-built world could look. Objects pop in one by one.
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { Sky } from "three/addons/objects/Sky.js";
+
+const CASTLE = "assets/kenney/castle/Models/GLB format/";
+const NATURE = "assets/kenney/nature/Models/GLTF format/";
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.85;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xb9d5ea, 40, 110);
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 500);
+camera.position.set(26, 18, 30);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 2, 0);
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.4;
+controls.enableDamping = true;
+
+// sky + sun
+const sky = new Sky();
+sky.scale.setScalar(1000);
+scene.add(sky);
+const sun = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(55), THREE.MathUtils.degToRad(25));
+Object.assign(sky.material.uniforms, {});
+sky.material.uniforms.sunPosition.value.copy(sun);
+sky.material.uniforms.turbidity.value = 6;
+sky.material.uniforms.rayleigh.value = 1.5;
+scene.add(new THREE.HemisphereLight(0xcfe6ff, 0x5a7a3a, 1.1));
+const light = new THREE.DirectionalLight(0xfff1d6, 2.6);
+light.position.copy(sun).multiplyScalar(60);
+light.castShadow = true;
+light.shadow.mapSize.set(2048, 2048);
+Object.assign(light.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, far: 200 });
+light.shadow.bias = -0.0005;
+scene.add(light);
+
+// ground
+const ground = new THREE.Mesh(new THREE.CircleGeometry(120, 64), new THREE.MeshStandardMaterial({ color: 0x6fa34a, roughness: 1 }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const loader = new GLTFLoader();
+const cache = {};
+const load = (url) => (cache[url] ??= loader.loadAsync(url).then((g) => g.scene));
+
+async function make(url, { height, scale }) {
+  const obj = (await load(url)).clone(true);
+  obj.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+  const box = new THREE.Box3().setFromObject(obj);
+  const s = scale ?? height / (box.max.y - box.min.y);
+  obj.scale.setScalar(s);
+  obj.userData.minY = -box.min.y * s;
+  obj.userData.size = box.getSize(new THREE.Vector3()).multiplyScalar(s);
+  return obj;
+}
+
+// The castle kit is modular: one uniform scale so walls and towers fit together.
+const S = 4;
+const plan = [];  // [file, {x, z, rotY, y?}, options]
+const half = 3;   // castle = 6 x 6 tiles
+for (const [x, z] of [[-half, -half], [half, -half], [-half, half], [half, half]]) {
+  plan.push([CASTLE + "tower-square-base.glb", { x, z }, { scale: S }]);
+  plan.push([CASTLE + "tower-square-mid-windows.glb", { x, z, y: 1 }, { scale: S }]);
+  plan.push([CASTLE + "tower-square-top-roof-high.glb", { x, z, y: 2 }, { scale: S }]);
+}
+for (let i = -half + 1; i < half; i++) {
+  plan.push([CASTLE + (i === 0 ? "wall-doorway.glb" : "wall.glb"), { x: i, z: half }, { scale: S }]);
+  plan.push([CASTLE + "wall.glb", { x: i, z: -half }, { scale: S }]);
+  plan.push([CASTLE + "wall.glb", { x: -half, z: i, rotY: Math.PI / 2 }, { scale: S }]);
+  plan.push([CASTLE + "wall.glb", { x: half, z: i, rotY: Math.PI / 2 }, { scale: S }]);
+}
+for (const [x, z] of [[-half, -half], [half, half]]) plan.push([CASTLE + "flag.glb", { x, z, y: 3 }, { scale: S }]);
+plan.push([CASTLE + "siege-catapult.glb", { x: 0, z: 7, rotY: Math.PI }, { scale: S }]);
+
+// forest ring, rocks, camp
+const trees = ["tree_oak", "tree_default", "tree_pineDefaultA", "tree_fat", "tree_detailed", "tree_cone"];
+let seed = 7;
+const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+for (let k = 0; k < 42; k++) {
+  const a = rand() * Math.PI * 2, r = 30 + rand() * 30;
+  plan.push([NATURE + trees[k % trees.length] + ".glb", { x: Math.cos(a) * r / S, z: Math.sin(a) * r / S, rotY: rand() * 6 },
+    { height: 5 + rand() * 4 }]);
+}
+for (let k = 0; k < 10; k++) {
+  const a = rand() * Math.PI * 2, r = 22 + rand() * 14;
+  plan.push([NATURE + ["rock_largeA", "rock_largeC", "rock_tallB", "stone_largeB"][k % 4] + ".glb",
+    { x: Math.cos(a) * r / S, z: Math.sin(a) * r / S, rotY: rand() * 6 }, { height: 1 + rand() * 2 }]);
+}
+plan.push([NATURE + "tent_detailedOpen.glb", { x: -4.5, z: 6, rotY: 0.6 }, { height: 2.6 }]);
+plan.push([NATURE + "tent_smallClosed.glb", { x: -6, z: 4.8, rotY: 1.2 }, { height: 2 }]);
+plan.push([NATURE + "campfire_logs.glb", { x: -4.6, z: 4.6 }, { height: 0.8 }]);
+plan.push([NATURE + "log_stack.glb", { x: -3.4, z: 5.4, rotY: 0.3 }, { height: 0.9 }]);
+for (let k = 0; k < 24; k++) {
+  const a = rand() * Math.PI * 2, r = 14 + rand() * 16;
+  plan.push([NATURE + ["flower_redA", "flower_yellowB", "flower_purpleC", "plant_bushLarge", "mushroom_redGroup"][k % 5] + ".glb",
+    { x: Math.cos(a) * r / S, z: Math.sin(a) * r / S }, { height: 0.6 + rand() * 0.6 }]);
+}
+
+const built = [];
+let run = 0;
+async function build() {
+  const me = ++run;
+  for (const o of built) scene.remove(o);
+  built.length = 0;
+  for (const [url, at, opt] of plan) {
+    if (me !== run) return;
+    const obj = await make(url, opt);
+    obj.position.set(at.x * S, (at.y ?? 0) * S + obj.userData.minY * (at.y ? 0 : 1), at.z * S);
+    if (at.y) obj.position.y = at.y * S;  // stacked castle pieces sit on the piece below
+    obj.rotation.y = at.rotY ?? 0;
+    obj.userData.grow = 0;
+    scene.add(obj);
+    built.push(obj);
+    await new Promise((r) => setTimeout(r, 60));
+  }
+}
+build();
+addEventListener("keydown", (e) => { if (e.key === "r") build(); });
+
+const base = new WeakMap();
+renderer.setAnimationLoop(() => {
+  for (const o of built) {
+    if (o.userData.grow < 1) {  // pop-in: overshoot then settle
+      if (!base.has(o)) base.set(o, o.scale.x);
+      o.userData.grow = Math.min(1, o.userData.grow + 0.06);
+      const t = o.userData.grow, k = 1 + 0.25 * Math.sin(t * Math.PI) * (1 - t);
+      o.scale.setScalar(base.get(o) * t * k);
+    }
+  }
+  controls.update();
+  renderer.render(scene, camera);
+});
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>

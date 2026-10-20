@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>World look test (realistic)</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #8aa; font: 14px system-ui, sans-serif; }
+  #label { position: fixed; left: 16px; top: 12px; color: #fff; text-shadow: 0 1px 3px #000a; }
+  #label b { font-size: 18px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="label"><b>Look test, realistic</b> · Poly Haven models + HDRI sky + photo grass (all CC0, real-world scale) · no model involved · drag to orbit · R = rebuild</div>
+<script type="module">
+// Look test only: photoreal CC0 assets placed by hand, lit by an HDRI, to compare with world_test.html.
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const PH = "assets/polyhaven/";
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.9;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0xc8d4dc, 0.006);
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 2000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.35;
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI / 2.05;
+
+// HDRI: lights the scene (reflections, ambient) and is the visible sky
+const pmrem = new THREE.PMREMGenerator(renderer);
+new RGBELoader().load(PH + "alps_field_2k.hdr", (hdr) => {
+  hdr.mapping = THREE.EquirectangularReflectionMapping;
+  scene.background = hdr;
+  scene.environment = pmrem.fromEquirectangular(hdr).texture;
+  scene.backgroundBlurriness = 0.02;
+});
+const sun = new THREE.DirectionalLight(0xfff0dd, 2.2);
+sun.position.set(60, 80, 40);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, far: 300 });
+sun.shadow.bias = -0.0003;
+scene.add(sun);
+
+// photo grass ground
+const tex = new THREE.TextureLoader();
+const groundMat = new THREE.MeshStandardMaterial();
+for (const [slot, file, srgb] of [["map", "diff", true], ["normalMap", "nor", false], ["roughnessMap", "rough", false]]) {
+  const t = tex.load(PH + `leafy_grass_${file}.jpg`);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(120, 120);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  groundMat[slot] = t;
+}
+const ground = new THREE.Mesh(new THREE.CircleGeometry(400, 96), groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const loader = new GLTFLoader();
+const cache = {};
+const load = (id) => (cache[id] ??= loader.loadAsync(`${PH}${id}/${id}.gltf`).then((g) => g.scene));
+
+let seed = 11;
+const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+const ring = (rMin, rMax) => { const a = rand() * Math.PI * 2, r = rMin + rand() * (rMax - rMin); return [Math.cos(a) * r, Math.sin(a) * r]; };
+
+// [asset id, x, z, rotation, scale]; real-world scale, so scale stays ~1
+function makePlan() {
+  seed = 11;
+  const plan = [["modular_fort_01", 0, 0, 0, 1]];
+  plan.push(["gothic_statue", 0, 16, Math.PI, 1]);
+  plan.push(["stone_fire_pit", -12, 14, 0, 1]);
+  for (const [dx, dz] of [[1.5, 0.5], [2.1, -0.4], [1.8, 1.4]]) plan.push(["barrel_03", -12 + dx, 14 + dz, rand() * 6, 1]);
+  plan.push(["old_military_crate", -10, 16.5, 0.4, 1]);
+  const trees = ["fir_tree_01", "pine_tree_01", "island_tree_01", "island_tree_02", "jacaranda_tree", "tree_small_02"];
+  for (let k = 0; k < 40; k++) plan.push([trees[k % trees.length], ...ring(34, 90), rand() * 6, 0.8 + rand() * 0.5]);
+  for (let k = 0; k < 6; k++) plan.push([["dead_tree_trunk", "tree_stump_01"][k % 2], ...ring(22, 40), rand() * 6, 1]);
+  for (let k = 0; k < 14; k++) plan.push([["boulder_01", "namaqualand_boulder_02", "namaqualand_boulder_04", "rock_moss_set_01", "rock_09"][k % 5], ...ring(20, 60), rand() * 6, 0.8 + rand() * 0.8]);
+  for (let k = 0; k < 90; k++) plan.push([["grass_medium_01", "grass_medium_02", "shrub_01", "shrub_03", "fern_02", "dandelion_01"][k % 6], ...ring(14, 70), rand() * 6, 0.8 + rand() * 0.6]);
+  return plan;
+}
+
+const built = [];
+let run = 0;
+async function build() {
+  const me = ++run;
+  for (const o of built) scene.remove(o);
+  built.length = 0;
+  for (const [id, x, z, rot, s] of makePlan()) {
+    if (me !== run) return;
+    let src;
+    try { src = await load(id); } catch { continue; }  // asset not downloaded: skip
+    const obj = src.clone(true);
+    obj.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+    obj.position.set(x, 0, z);
+    obj.rotation.y = rot;
+    obj.userData = { grow: 0, target: s };
+    obj.scale.setScalar(0.0001);
+    scene.add(obj);
+    built.push(obj);
+    if (id === "modular_fort_01" && built.length === 1) frame(obj, s);
+    await new Promise((r) => setTimeout(r, 45));
+  }
+}
+function frame(obj, s) {  // put the camera around the fort, whatever its size
+  obj.scale.setScalar(s);
+  const box = new THREE.Box3().setFromObject(obj);
+  const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  const d = Math.max(size.x, size.z) * 1.6 + 25;
+  controls.target.set(c.x, size.y * 0.3, c.z);
+  camera.position.set(c.x + d * 0.8, size.y * 0.8 + d * 0.35, c.z + d);
+  obj.scale.setScalar(0.0001);
+}
+build();
+addEventListener("keydown", (e) => { if (e.key === "r") build(); });
+
+renderer.setAnimationLoop(() => {
+  for (const o of built) {
+    const u = o.userData;
+    if (u.grow < 1) {
+      u.grow = Math.min(1, u.grow + 0.05);
+      const t = u.grow;
+      o.scale.setScalar(u.target * t * (1 + 0.2 * Math.sin(t * Math.PI) * (1 - t)));
+    }
+  }
+  controls.update();
+  renderer.render(scene, camera);
+});
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
