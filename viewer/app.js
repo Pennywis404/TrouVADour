@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Player, Scene } from "./interpreter.js";
 import { replayLiveEdit } from "./live_scene.mjs";
+import { loadEnvironment } from "./environment.mjs";
 
 const DATASETS = {
   "Audio model · test (predicted)": "../data/examples/audio_build_test_pred.jsonl",
@@ -22,6 +23,7 @@ const $ = (id) => document.getElementById(id);
 let examples = [];
 let current = null; // { ex, player, index }
 let playTimer = null;
+let visualEnvironment = null;
 
 // ---------- three.js setup ----------
 const canvas = $("canvas");
@@ -138,6 +140,8 @@ function build(item) {
       break;
     }
     case "tree": {
+      const skin = visualEnvironment?.buildTree(item, (color) => material(item, color));
+      if (skin) { g.add(skin); break; }
       const h = p.h, trunk = h * 0.4;
       g.add(mesh(new THREE.CylinderGeometry(h * 0.04, h * 0.06, trunk, 12), material(item, "#6b4423"), -h / 2 + trunk / 2));
       g.add(p.kind === "pine"
@@ -469,4 +473,7 @@ $("mic").addEventListener("click", () => {
 });
 
 resize();
+$("liveToggle").disabled = true;
+visualEnvironment = await loadEnvironment({ renderer, scene, ground, sun });
+$("liveToggle").disabled = false;
 loadDataset(Object.keys(DATASETS)[0]);
