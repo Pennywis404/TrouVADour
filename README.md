@@ -4,10 +4,12 @@ An experimental English speech-to-3D system: listen to incoming audio, predict s
 edits, and display tentative objects, corrections and commits in Three.js. The research goal
 is to build a useful scene **while the speaker is still talking**.
 
-The acoustic pipeline and local training artifacts exist. **Streaming quality after the
-10 November 2026 runtime fixes remains unverified:** no new real-model acceptance take has
-been completed. The current output is a constrained scene language, rendered as meshes;
-the earlier CadQuery/STL experiments are historical prototypes.
+The acoustic pipeline and local training artifacts exist. **Real-model checks on 10 November
+2026 confirmed geometry appeared before audio ended on three recorded-English inputs**;
+none of their final scenes fully matched the request. A controlled diagnostic identified a
+training/live boundary mismatch on one case. See the [verification report](docs/STREAMING_VERIFICATION_2026-11-10.md).
+The output is a constrained scene language rendered as meshes; the earlier CadQuery/STL
+experiments are historical prototypes. Live-human microphone quality remains unverified.
 
 ## How it works
 
@@ -101,11 +103,12 @@ followed by a visual check of the actual scene.
 ## Evidence and limitations
 
 The latest runtime fixes address acoustic segment slicing, NeMo timestamp indexing, EOF
-flushing, stale sessions and unsafe scene predictions. CPU checks report **14 Python tests
+flushing, stale sessions and unsafe scene predictions. CPU checks report **16 Python tests
 with one optional NeMo test skipped**, plus **5 passing JavaScript tests**. The installed
 NeMo boundary suite separately passed all nine tests using synthetic CPU logits, without
 loading an ASR model. These checks establish bookkeeping and failure handling, not voice
-recognition or scene quality.
+recognition or scene quality. The separate real-model run in the verification report establishes
+the three recorded-audio streaming outcomes and their quality limits.
 
 The historical [audio runbook](audio-bridge/RUNBOOK.md) records roughly 22% final-scene F1;
 it is not a result for the repaired live path. The [journal](docs/JOURNAL.md) preserves earlier
