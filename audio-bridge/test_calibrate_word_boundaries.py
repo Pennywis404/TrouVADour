@@ -3,11 +3,13 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from boundary_calibration import BoundaryPolicy, feature_vector
 from calibrate_word_boundaries import (
     add_selected_boundaries, candidate_metrics, choose_policy, collect_pairs,
-    fit_candidates, read_allowed_index, select_examples,
+    fit_candidates, policy_for_pairs, read_allowed_index, read_frozen_policy,
+    restrict_frozen_selection, select_examples, write_frozen_policy,
 )
 
 
@@ -85,6 +87,59 @@ class FittingTests(unittest.TestCase):
         self.assertAlmostEqual(metrics["grid_endpoint_mae_s"], 0.16)
         add_selected_boundaries([pair], BoundaryPolicy())
         self.assertEqual(pair["words"][0]["selected_frame_end"], 4)
+
+
+class FrozenPolicyTests(unittest.TestCase):
+    def payload(self):
+        return {"schema_version": 1, "frame_s": 0.08, "stack": 2,
+                "candidate": "constant", "coefficients": [0.32, 0, 0, 0],
+                "provenance": {"uses_test": False, "train_keys": ["train"], "valid_keys": ["valid"]}}
+
+    def test_frozen_policy_is_copied_byte_for_byte(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, output = Path(directory) / "source.json", Path(directory) / "policy.json"
+            raw = (" \n" + json.dumps(self.payload(), indent=3) + "\n\n").encode()
+            source.write_bytes(raw)
+            frozen = read_frozen_policy(source)
+            write_frozen_policy(output, frozen)
+            self.assertEqual(output.read_bytes(), raw)
+            self.assertEqual(frozen["policy"].coefficients, (0.32, 0, 0, 0))
+
+    def test_policy_requires_explicit_no_test_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.json"
+            for value in (None, True, "false"):
+                payload = self.payload()
+                payload["provenance"]["uses_test"] = value
+                source.write_text(json.dumps(payload))
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, "uses_test=false"):
+                    read_frozen_policy(source)
+
+    def test_source_dev_is_fixed_and_source_train_subset_must_be_retained(self):
+        frozen = {"payload": self.payload()}
+        splits = {"train": {"split": "train"}, "more_train": {"split": "train"},
+                  "valid": {"split": "valid"}, "extra_valid": {"split": "valid"}}
+        selected = restrict_frozen_selection(splits, splits, frozen)
+        self.assertEqual(set(selected), {"train", "more_train", "valid"})
+        with self.assertRaisesRegex(ValueError, "all original TRAIN"):
+            restrict_frozen_selection({"valid": splits["valid"]}, splits, frozen)
+        bad_source = self.payload()
+        bad_source["provenance"]["train_keys"] = ["test"]
+        with self.assertRaisesRegex(ValueError, "not original TRAIN"):
+            restrict_frozen_selection(splits, splits, {"payload": bad_source})
+
+    def test_frozen_policy_never_fits_or_reselects_even_when_raw_scores_better(self):
+        frozen = {"policy": BoundaryPolicy(coefficients=(0.32, 0, 0, 0), candidate="constant"),
+                  "payload": self.payload()}
+        pairs = [example("train", gold_end=0.4, gold_frame_end=6),
+                 example("valid", gold_end=0.4, gold_frame_end=6)]
+        with patch("calibrate_word_boundaries.fit_candidates", side_effect=AssertionError("refit")), \
+                patch("calibrate_word_boundaries.choose_policy", side_effect=AssertionError("reselection")):
+            chosen, metrics = policy_for_pairs(pairs, 1e-3, frozen)
+        self.assertIs(chosen, frozen["policy"])
+        self.assertGreater(metrics["constant"]["valid"]["grid_endpoint_mae_s"], metrics["raw"]["valid"]["grid_endpoint_mae_s"])
+        with self.assertRaisesRegex(ValueError, "VALID source keys were skipped"):
+            policy_for_pairs(pairs[:1], 1e-3, frozen)
 
 
 if __name__ == "__main__":

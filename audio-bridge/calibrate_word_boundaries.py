@@ -9,6 +9,9 @@ reads TEST utterances/timestamps/CTC text. Only the frozen CTC head is evaluated
 
 The resulting policy.json contains four global coefficients. The paired gold
 timestamps remain in a separate offline manifest, never in the runtime policy.
+--frozen-policy PATH applies an existing TRAIN/VALID-only policy to a larger
+TRAIN subset without fitting coefficients or selecting a policy again. Its
+original DEV keys remain fixed and policy.json is copied byte for byte.
 """
 import argparse
 import copy
@@ -210,6 +213,61 @@ def choose_policy(paired, candidates):
     return chosen, metrics
 
 
+def read_frozen_policy(path):
+    """Validate frozen coefficients/provenance while retaining exact source bytes."""
+    raw = Path(path).read_bytes()
+    payload = json.loads(raw)
+    required = {"schema_version", "frame_s", "stack", "coefficients", "candidate"}
+    if not isinstance(payload, dict) or not required.issubset(payload):
+        raise ValueError("Frozen policy is missing runtime parameters")
+    provenance = payload.get("provenance")
+    if (not isinstance(provenance, dict) or provenance.get("uses_test") is not False
+            or "uses_test" in payload and payload["uses_test"] is not False):
+        raise ValueError("Frozen policy must explicitly declare provenance.uses_test=false")
+    for split in ("train", "valid"):
+        keys = provenance.get(f"{split}_keys")
+        if (not isinstance(keys, list) or not keys or not all(isinstance(key, str) for key in keys)
+                or len(keys) != len(set(keys))):
+            raise ValueError(f"Frozen policy requires unique original {split.upper()} keys")
+    if set(provenance["train_keys"]) & set(provenance["valid_keys"]):
+        raise ValueError("Frozen policy TRAIN/VALID keys overlap")
+    policy = BoundaryPolicy(**{key: payload[key] for key in required})
+    return {"policy": policy, "payload": payload, "bytes": raw,
+            "path": str(Path(path).resolve()), "sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def restrict_frozen_selection(selected, splits, frozen):
+    """Keep the source DEV set and require a nested larger TRAIN subset."""
+    source = frozen["payload"]["provenance"]
+    for split in ("train", "valid"):
+        for key in source[f"{split}_keys"]:
+            if key not in splits or splits[key]["split"] != split:
+                raise ValueError(f"Frozen policy source key is not original {split.upper()}: {key}")
+        selected_keys = {key for key, entry in selected.items() if entry["split"] == split}
+        if not set(source[f"{split}_keys"]).issubset(selected_keys):
+            raise ValueError(f"Frozen policy requires all original {split.upper()} keys to remain selected")
+    dev_keys = set(source["valid_keys"])
+    return {key: entry for key, entry in selected.items() if entry["split"] == "train" or key in dev_keys}
+
+
+def policy_for_pairs(paired, ridge, frozen=None):
+    if frozen is None:
+        return choose_policy(paired, fit_candidates(paired, ridge))
+    source = frozen["payload"]["provenance"]
+    for split in ("train", "valid"):
+        paired_keys = {example["key"] for example in paired if example["split"] == split}
+        if not set(source[f"{split}_keys"]).issubset(paired_keys):
+            raise ValueError(f"Frozen {split.upper()} source keys were skipped after CTC rechecking")
+        if split == "valid" and paired_keys != set(source["valid_keys"]):
+            raise ValueError("Frozen policy application must preserve exactly the original DEV set")
+    chosen = frozen["policy"]
+    # These are descriptive measurements only. They never choose/refit policy.
+    policies = [BoundaryPolicy()] + ([chosen] if chosen.candidate != "raw" else [])
+    metrics = {policy.candidate: {split: candidate_metrics(paired, policy, split) for split in ("train", "valid")}
+               for policy in policies}
+    return chosen, metrics
+
+
 def add_selected_boundaries(paired, policy):
     for example in paired:
         cursor = 0
@@ -227,17 +285,25 @@ def write_json(path, value):
     temporary.replace(path)
 
 
+def write_frozen_policy(path, frozen):
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_bytes(frozen["bytes"])
+    temporary.replace(path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-dir", type=Path, required=True, help="new or empty artifact directory")
     parser.add_argument("--train-limit", type=int, default=100)
     parser.add_argument("--ridge", type=float, default=1e-3)
     parser.add_argument("--device", choices=("mps", "cpu"), default="mps")
+    parser.add_argument("--frozen-policy", type=Path, help="apply an existing policy unchanged, preserving its original DEV keys")
     args = parser.parse_args()
     if args.train_limit < 1 or not math.isfinite(args.ridge) or args.ridge <= 0:
         parser.error("--train-limit must be positive and --ridge must be finite and positive")
     if args.out_dir.exists() and any(args.out_dir.iterdir()):
         parser.error("--out-dir must be new or empty; existing artifacts are preserved")
+    frozen = read_frozen_policy(args.frozen_policy) if args.frozen_policy else None
     args.out_dir.mkdir(parents=True, exist_ok=True)
     splits_path = ROOT / "data/audio/splits.json"
     # Filter before consulting example contents, metadata, or feature files.
@@ -245,40 +311,58 @@ def main():
               if entry["split"] in ("train", "valid")}
     index = read_allowed_index(FRAMES / "index.jsonl", set(splits))
     selected, coverage = select_examples(splits, index, args.train_limit)
+    if frozen is not None:
+        selected = restrict_frozen_selection(selected, splits, frozen)
+        coverage["valid"]["selected"] = sum(entry["split"] == "valid" for entry in selected.values())
     if not any(entry["split"] == "train" for entry in selected.values()) or not any(entry["split"] == "valid" for entry in selected.values()):
         raise ValueError("Both TRAIN and VALID require an index-text-matched example")
     print(json.dumps({"coverage": coverage, "mode": "frozen_ctc_head_on_cached_features_only"}), flush=True)
     paired, skipped = collect_pairs(selected, make_head_decoder(args.device))
-    candidates = fit_candidates(paired, args.ridge)
-    chosen, metrics = choose_policy(paired, candidates)
+    chosen, metrics = policy_for_pairs(paired, args.ridge, frozen)
     add_selected_boundaries(paired, chosen)
     for split in coverage:
         coverage[split]["paired"] = sum(example["split"] == split for example in paired)
         coverage[split]["skipped_after_selection"] = sum(row["split"] == split for row in skipped)
-    provenance = {"mode": "offline_train_valid_ctc_head_calibration", "model": MODEL,
+    mode = "frozen_policy_application" if frozen is not None else "offline_train_valid_ctc_head_calibration"
+    provenance = {"mode": mode, "model": MODEL,
                   "created_at": datetime.now(timezone.utc).isoformat(), "device": args.device,
-                  "train_limit": args.train_limit, "ridge": args.ridge, "uses_test": False,
+                  "train_limit": args.train_limit, "ridge": args.ridge if frozen is None else None, "uses_test": False,
+                  "policy_refit": frozen is None, "policy_reselected": frozen is None,
                   "train_keys": [example["key"] for example in paired if example["split"] == "train"],
                   "valid_keys": [example["key"] for example in paired if example["split"] == "valid"],
                   "selection_order": "sha256(audio_key), ascending", "frame_source": str(FRAMES),
                   "limitation": "Full cached-feature CTC hypotheses; online-prefix timing and human speech remain separate checks."}
+    if frozen is not None:
+        provenance.update(source_policy_path=frozen["path"], source_policy_sha256=frozen["sha256"],
+                          source_policy_train_keys=frozen["payload"]["provenance"]["train_keys"],
+                          source_policy_valid_keys=frozen["payload"]["provenance"]["valid_keys"])
     policy = {"schema_version": 1, "frame_s": FRAME_S, "stack": STACK,
               "coefficients": list(chosen.coefficients), "candidate": chosen.candidate,
               "selection_metric": "valid_160ms_grid_endpoint_mae_s", "metrics": metrics,
               "coverage": coverage, "provenance": provenance}
     manifest = {"schema_version": 1, "frame_s": FRAME_S, "stack": STACK,
                 "purpose": "offline_training_supervision_not_runtime_input", "selected_candidate": chosen.candidate,
+                "boundary_policy_mode": mode,
                 "examples": paired, "provenance": provenance}
-    report = {"status": "complete", "selected_candidate": chosen.candidate,
+    report = {"status": "complete", "mode": mode, "applied_candidate": chosen.candidate,
               "coefficients": list(chosen.coefficients), "metrics": metrics, "coverage": coverage,
               "skipped": skipped, "selected_keys": {split: [key for key, entry in selected.items() if entry["split"] == split]
                                                       for split in ("train", "valid")},
               "artifacts": {name: str((args.out_dir / name).resolve()) for name in
                             ("policy.json", "paired_boundaries.json", "report.json")}, "provenance": provenance}
+    if frozen is None:
+        report["selected_candidate"] = chosen.candidate
+    else:
+        report.update(source_policy_sha256=frozen["sha256"], policy_refit=False, policy_reselected=False,
+                      metrics_purpose="descriptive_only_on_new_selected_pairs_no_policy_selection")
     write_json(args.out_dir / "paired_boundaries.json", manifest)
     write_json(args.out_dir / "report.json", report)
-    write_json(args.out_dir / "policy.json", policy)
-    print(f"Selected {chosen.candidate}: VALID grid MAE {metrics[chosen.candidate]['valid']['grid_endpoint_mae_s']:.6f}s "
+    if frozen is None:
+        write_json(args.out_dir / "policy.json", policy)
+    else:
+        write_frozen_policy(args.out_dir / "policy.json", frozen)
+    action = "Applied frozen" if frozen is not None else "Selected"
+    print(f"{action} {chosen.candidate}: VALID grid MAE {metrics[chosen.candidate]['valid']['grid_endpoint_mae_s']:.6f}s "
           f"(raw {metrics['raw']['valid']['grid_endpoint_mae_s']:.6f}s) -> {args.out_dir / 'policy.json'}", flush=True)
 
 
