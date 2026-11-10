@@ -1,11 +1,12 @@
 # Alignment and presentation verification — 10 November 2026
 
-**Boundary calibration and a completed 100-example warm-start did not fix the requested
-scenes: a1, a2 and a3 each passed 0/3 complete-scene semantic checks.** a3 still produces no
-geometry for example 31. Saved online and cached float16 features have matching frame counts,
-near-identical values and zero best frame shift on all three a3 inputs. The Kenney environment
-improves presentation independently of these decoding failures. A controlled 720-example
-supervised adaptation run is pending.
+**Boundary calibration and completed warm-starts on 100 and 720 examples did not fix the
+requested scenes: a1, a2, a3 and a4 each passed 0/3 complete-scene semantic checks.** The
+720-example run raises fixed-DEV operation F1 from 0.085714 to 0.131579, with five of 43
+gold-operation hits and zero exact DEV examples. Its a4 replay recovers a yellow house for
+example 31, while both trees remain absent. Cached/online feature comparisons show matching
+frame counts, near-identical float16 values and zero best frame shift. The Kenney environment
+improves presentation independently of these decoding failures.
 
 ## Boundary control and calibration
 
@@ -177,12 +178,56 @@ near-identity screen. This argues against a substantial encoder-feature mismatch
 three recordings; it does not establish bitwise equality, universal feature parity or
 identical decoder outputs. No alignment or model weight is changed by the comparison.
 
-### Broader controlled supervised adaptation — pending
+### Broader controlled supervised adaptation — completed a4
 
-A separate **200-step run on 720 TRAIN / the same 13 DEV examples** has started under
-`adapters/audio-build-ctc720-20261110-a1`. It retains the identical frozen policy bytes and
-optimization settings while increasing the TRAIN subset. **Its training outcome and fresh
-progressive-audio results are pending; no improvement or semantic success is claimed.**
+The separate **200-step run on 720 TRAIN / the same 13 DEV examples** completed in
+**9.9 minutes** under `adapters/audio-build-ctc720-20261110-a1`. It retains the original
+constant-policy bytes and the same optimization settings; no boundary policy is refitted
+or reselected. Fixed-DEV operation F1 selects **step 100**, restored into the saved adapter.
+The [adapter notes](../adapters/audio-build-ctc720-20261110-a1/README.md) describe the coupled
+checkpoint/policy experiment; the original default weights remain separate.
+
+| DEV measure | Baseline → selected step 100 |
+|---|---:|
+| Operation F1 | 0.085714 → 0.131579 |
+| Operation precision | 3/27 → 5/33 |
+| Operation recall | 3/43 → 5/43 |
+| Exact examples | 0/13 → 0/13 |
+| Loss | 0.323697 → 0.329298 |
+
+Three fresh a4 progressive-WAV takes and UI captures use this selected adapter and the
+identical frozen policy, with empty initial scenes. They establish **0/3 complete-scene
+semantic success** despite the higher DEV operation F1.
+
+| Case | Reference last-word end | First rendered predicted geometry | Actual final viewer state |
+|---|---:|---:|---|
+| 28 — house + garage | 5.200 s | 5.278825 s | One 6×6 house centered at `[6, 2.7, 0]`; garage absent |
+| 31 — yellow house + two trees | 6.320 s | 2.127906 s | One yellow 6×6 house; both trees absent |
+| 40 — corrected yellow benches | 6.000 s | 1.543633 s | One yellow window/panel (`win1`, `w=1 h=1.2`); benches and correction absent |
+
+Case 28 again creates `house1` with the accepted self-reference `at=right_of(house1)`, then
+emits `commit house1, roof`. Case 31 emits only the yellow house. Case 40 emits
+`+ win1: window w=1 h=1.2 color=yellow`. These outcomes come from the actual matching-session
+viewer acknowledgements and captured UI, alongside the raw model output.
+
+a4 contains **49 requests, 46 waits, three nonempty responses and four operations**, including
+a commit. Model errors, committed-CTC revisions, rendering warnings and rejected edits are
+all zero. Geometry reaches the renderer before WAV completion in all three cases, and
+before the supplied reference speech end in cases 31 and 40. Case 28 misses its reference
+speech deadline by approximately 79 ms; trailing WAV silence gives it no pre-speech-end
+credit. Approximate TTS speech-end annotations remain offline evaluation inputs only.
+
+The summaries are `accept-20261110-ex{28,31,40}-a4-summary.json`, using both WAV duration and
+reference speech end. Matching server sessions are `bddf33cca396`, `ce01c98da502` and
+`508732524e60`. Each case also has the actual client trace, saved online features, final
+`*-view.jpg` and timestamped `*-capture/frames.json` plus image sequence. The
+[a4 artifact manifest](../data/runs/live/acceptance-20261110-a4-manifest.json) records their
+hashes, model/config/policy/audio hashes, all 386 UI-capture frame hashes, and the final
+actual viewer event. Its scene state is not reconstructed by a scripted edit replay.
+
+New a4 CPU parity reports again pass the engineering near-identity screen: cached/online
+frame counts are 79/79, 93/93 and 95/95, with no unmatched tails and best shift zero.
+These repeated development diagnostics do not establish unseen-test or human-speech quality.
 
 ## RL/Tinker decision
 

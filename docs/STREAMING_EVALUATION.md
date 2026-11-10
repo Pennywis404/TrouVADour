@@ -14,7 +14,14 @@ with validation loss breaking ties. This score is sensitive to object IDs, comma
 and timing. It is **not semantic scene F1**. Low loss or improved boundary MAE alone does
 not establish better scenes.
 
-## Proposed scorecard — not yet implemented
+An existing [static scorer](../data-gen/score_scene.mjs) already replays edits and matches
+objects without IDs: equal brick and literal color, bounding-box IoU ≥ 0.5, and greedy
+one-to-one matching. It discounts unchanged initial objects and drops edits that crash
+replay. Its boxes ignore rotation; it does not assess all attributes, actual mesh shape,
+commit state, correction timing or human intent. It is a partial geometry proxy, not the
+complete-request judge. The proposed extensions below are not yet implemented.
+
+## Proposed scene and temporal scorecard
 
 1. **Executed scene correctness.** Compare interpreter states rather than DSL strings.
    Match objects independently of IDs using type and geometry in the fixed world coordinate

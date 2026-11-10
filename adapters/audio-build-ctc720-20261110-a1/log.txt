@@ -1,0 +1,30 @@
+baseline step 0: valid loss 0.324 | word acc 82% | edit precision 11% | edit recall 7% | edit F1 9% | exact 0% on the same 13 DEV examples (saved)
+step 25/200  train loss 0.144  1.35 s/step
+step 50/200  train loss 0.144  1.42 s/step
+  step 50: valid loss 0.328 | word acc 83% | edit precision 8% | edit recall 5% | edit F1 6% | exact 0% on the same 13 DEV examples
+step 75/200  train loss 0.130  1.96 s/step
+step 100/200  train loss 0.120  2.05 s/step
+  step 100: valid loss 0.329 | word acc 82% | edit precision 15% | edit recall 12% | edit F1 13% | exact 0% on the same 13 DEV examples (saved)
+step 125/200  train loss 0.123  2.43 s/step
+step 150/200  train loss 0.133  2.28 s/step
+  step 150: valid loss 0.327 | word acc 83% | edit precision 15% | edit recall 9% | edit F1 11% | exact 0% on the same 13 DEV examples
+step 175/200  train loss 0.129  2.52 s/step
+step 200/200  train loss 0.097  2.39 s/step
+  step 200: valid loss 0.326 | word acc 83% | edit precision 15% | edit recall 9% | edit F1 12% | exact 0% on the same 13 DEV examples
+selected step 100: valid loss 0.329 | word acc 82% | edit precision 15% | edit recall 12% | edit F1 13% | exact 0%
+
+example (word: gold | predicted):
+         and: <wait> | <wait>
+        take: <wait> | <wait>
+         the: <wait> | <wait>
+        take: <wait> | <wait>
+        away: <wait> | <wait>
+         the: <wait> | <wait>
+         one: <wait> | <wait>
+          on: <wait> | <wait>
+         the: <wait> | <wait>
+       right: <wait> | <wait>
+         and: <wait> | <wait>
+       under: <wait> | <wait>
+          it: - shield3 | <wait>   <-- differs
+done in 9.9 min -> adapters/audio-build-ctc720-20261110-a1
