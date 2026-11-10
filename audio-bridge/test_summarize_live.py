@@ -41,6 +41,31 @@ class TraceSummaryTests(unittest.TestCase):
         self.assertEqual(report["streaming_evidence"]["render_status"], "unknown")
         self.assertTrue(any("session IDs" in message for message in report["missing_evidence"]))
 
+    def test_rendered_geometry_requires_frame_objects_and_draw_calls(self):
+        from datetime import datetime
+        epoch_ms = datetime.fromisoformat(self.start()["timestamp"]).timestamp() * 1000
+        ack = {"eventName": "viewer.applied", "session_id": "take-a", "edit_count": 1,
+               "shown_at_ms": epoch_ms + 2500, "rendered_frame": 42, "visible_objects": 1, "draw_calls": 4}
+        report = summarize([self.start(), self.result()], [ack], 4)
+        self.assertEqual(report["timing"]["first_rendered_geometry_wall_elapsed_s"], 2.5)
+        self.assertTrue(report["streaming_evidence"]["renderer_geometry_before_audio_end"])
+        for field in ("rendered_frame", "visible_objects", "draw_calls"):
+            with self.subTest(field=field):
+                empty = {**ack, field: 0}
+                report = summarize([self.start(), self.result()], [empty], 4)
+                self.assertIsNone(report["streaming_evidence"]["renderer_geometry_before_audio_end"])
+
+    def test_early_edit_ack_does_not_hide_late_rendered_geometry(self):
+        from datetime import datetime
+        epoch_ms = datetime.fromisoformat(self.start()["timestamp"]).timestamp() * 1000
+        common = {"eventName": "viewer.applied", "session_id": "take-a", "edit_count": 1}
+        server = [{**common, "shown_at_ms": epoch_ms + 2500},
+                  {**common, "shown_at_ms": epoch_ms + 5000, "rendered_frame": 43,
+                   "visible_objects": 1, "draw_calls": 4}]
+        report = summarize([self.start(), self.result()], server, 4)
+        self.assertTrue(report["streaming_evidence"]["viewer_edit_ack_before_audio_end"])
+        self.assertFalse(report["streaming_evidence"]["renderer_geometry_before_audio_end"])
+
     def test_waits_latency_and_errors_count_once_from_client_results(self):
         result = self.result()
         wait = {"event": "model.result", "elapsed_s": 11, "post_s": 0.2,

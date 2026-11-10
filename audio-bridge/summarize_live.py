@@ -126,6 +126,12 @@ def summarize(client, server, audio_duration=None):
     elif not ack_times:
         missing.append("Viewer edit acknowledgement has no usable wall timestamp; timing is unknown.")
     first_ack = min(ack_times) if ack_times else None
+    geometry_acks = [row for row in acks if all(finite(row.get(key)) and row[key] > 0
+                                             for key in ("rendered_frame", "visible_objects", "draw_calls"))]
+    geometry_times = [(row["shown_at_ms"] / 1000 - start_epoch) for row in geometry_acks
+                      if finite(row.get("shown_at_ms")) and start_epoch is not None
+                      and row["shown_at_ms"] / 1000 >= start_epoch]
+    first_geometry = min(geometry_times) if geometry_times else None
     warnings = [w for r in acks for w in (r.get("warnings") or [])]
     errors = [r for r in client + server_take if name(r) in ("model.error", "source.error", "viewer.error")]
     durations = [payload(r).get("seconds") for r in results]
@@ -147,9 +153,11 @@ def summarize(client, server, audio_duration=None):
                    "encoder_chunks": sum(name(r) == "encoder.chunk" for r in client),
                    "ctc_revisions": sum(name(r) == "ctc.revised_committed" for r in client),
                    "errors": len(errors), "viewer_acknowledgements": len(acks),
+                   "renderer_geometry_acknowledgements": len(geometry_acks),
                    "render_warning_occurrences": len(warnings)},
         "timing": {"first_edit_wall_elapsed_s": round(first_edit, 6) if first_edit is not None else None,
                    "first_viewer_edit_ack_wall_elapsed_s": round(first_ack, 6) if first_ack is not None else None,
+                   "first_rendered_geometry_wall_elapsed_s": round(first_geometry, 6) if first_geometry is not None else None,
                    "encoder": distribution(r.get("encode_s") for r in client if name(r) == "encoder.chunk"),
                    "model": distribution(durations),
                    "client_post_roundtrip": distribution(r.get("post_s") for r in client_results)},
@@ -158,7 +166,8 @@ def summarize(client, server, audio_duration=None):
             "pre_audio_end_edit_operations": pre_operations,
             "model_edit_before_audio_end": pre_rows > 0 if pre_rows is not None else None,
             "viewer_edit_ack_before_audio_end": first_ack < audio_duration if first_ack is not None and audio_duration is not None else None,
-            "render_status": "edit_application_acknowledged" if edit_acks else "unknown",
+            "renderer_geometry_before_audio_end": first_geometry < audio_duration if first_geometry is not None and audio_duration is not None else None,
+            "render_status": "geometry_submitted_to_three_renderer" if geometry_acks else "edit_application_acknowledged" if edit_acks else "unknown",
             "pixel_and_semantic_correctness": "unverified",
             "method": "Wall elapsed since client source.start; captured_s never establishes pre-end timing. Viewer uses shown_at_ms on the same local clock.",
         },

@@ -56,7 +56,22 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 addEventListener("resize", resize);
-renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+let renderedFrame = 0;
+const pendingRenderEvidence = [];
+renderer.setAnimationLoop(() => {
+  controls.update();
+  renderer.render(scene, camera);
+  renderedFrame += 1;
+  for (const evidence of pendingRenderEvidence.splice(0)) {
+    if (live !== evidence.session) continue;
+    const { session, ...details } = evidence;
+    api("/api/rendered", { ...details, session_id: session.id, shown_at_ms: Date.now(),
+      rendered_frame: renderedFrame, visible_objects: world.children.length,
+      draw_calls: renderer.info.render.calls,
+      objects: session.scene.drawables().map(({ id, brick, p, center, state }) => ({ id, brick, p, center, state }))
+    }).catch(() => {});
+  }
+});
 
 // ---------- meshes ----------
 function material(item, override) {
@@ -365,9 +380,9 @@ function pollAudio(session) {
     $("liveStatus").textContent = `${source} · ${since} words · ${session.lines.length} edits · ${avgMs.toFixed(0)} ms/model step`;
     if (!session.framed && session.scene.sceneBox()) { fitScene(session.scene); session.framed = true; }
     renderLive();
-    api("/api/rendered", { session_id: session.id, word_count: since, edit_count: session.lines.length,
-      shown_at_ms: Date.now(), rejected_edits: session.rejections,
-      warnings: [...session.scene.log, ...session.rejections.map(({ line }) => `Rejected model edit: ${line}`)] }).catch(() => {});
+    pendingRenderEvidence.push({ session, word_count: since, edit_count: session.lines.length,
+      rejected_edits: [...session.rejections],
+      warnings: [...session.scene.log, ...session.rejections.map(({ line }) => `Rejected model edit: ${line}`)] });
   }, 300);
 }
 

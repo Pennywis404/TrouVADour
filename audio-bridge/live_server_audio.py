@@ -190,7 +190,9 @@ class Handler(SimpleHTTPRequestHandler):
                 if self.trace and body.get("session_id") == self.trace.session_id:
                     self.trace.write("viewer.applied", word_count=body.get("word_count"),
                                      edit_count=body.get("edit_count"), shown_at_ms=body.get("shown_at_ms"),
-                                     warnings=body.get("warnings", []), rejected_edits=body.get("rejected_edits", []))
+                                     warnings=body.get("warnings", []), rejected_edits=body.get("rejected_edits", []),
+                                     rendered_frame=body.get("rendered_frame"), visible_objects=body.get("visible_objects"),
+                                     draw_calls=body.get("draw_calls"), objects=body.get("objects", []))
                 return self.reply({"ok": True})
             if self.path == "/api/feed":
                 return self.reply({"edits": [], "seconds": 0, "error": "audio server: speak into live_mic.py"})

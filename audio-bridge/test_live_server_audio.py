@@ -64,11 +64,16 @@ class StreamHTTPTest(unittest.TestCase):
                 self.assertEqual(request("/api/events?since=1")["events"], [])
                 self.assertEqual(request("/api/health")["words"], 1)
                 request("/api/rendered", {"session_id": result["session_id"], "word_count": 1,
-                                          "edit_count": 1, "shown_at_ms": 123, "warnings": []})
+                                          "edit_count": 1, "shown_at_ms": 123, "warnings": [],
+                                          "rendered_frame": 42, "visible_objects": 1, "draw_calls": 4,
+                                          "objects": [{"id": "house", "brick": "house"}]})
                 rows = [json.loads(line) for line in trace.path.read_text().splitlines()]
                 self.assertEqual([row["eventName"] for row in rows],
                                  ["session.started", "model.request", "model.result", "viewer.applied"])
                 self.assertEqual(rows[1]["frames"], 2)
+                self.assertEqual(rows[-1]["rendered_frame"], 42)
+                self.assertEqual(rows[-1]["visible_objects"], 1)
+                self.assertEqual(rows[-1]["objects"], [{"id": "house", "brick": "house"}])
                 self.assertNotIn(base64.b64encode(frames.tobytes()).decode(), trace.path.read_text())
                 request("/api/reset", {"scene_before": ["+ base: box"]})
                 self.assertEqual(request("/api/events?since=0")["events"], [])
