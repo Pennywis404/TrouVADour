@@ -95,9 +95,11 @@ class AudioStream:
         self.frames = np.zeros((0, 512), dtype=np.float32)
         self.vectors_given = 0
         self.events = []
+        self.last_generation = None
 
     def feed(self, frames, word):
         """New encoder frames since the last word, ending with `word`: returns the edits."""
+        self.last_generation = None
         self.frames = np.concatenate([self.frames, frames.astype(np.float32)])
         n_vec = len(self.frames) // STACK  # an odd last frame waits for its pair
         new = self.frames[self.vectors_given * STACK: n_vec * STACK]
@@ -112,11 +114,22 @@ class AudioStream:
             self.ctx = chunk
             steps = generate_step(mx.array([], dtype=mx.uint32), self.model, input_embeddings=chunk, max_tokens=128)
         out = []
+        termination_reason = "eos_or_stop"
         for token, _ in steps:
             out.append(token.item() if hasattr(token, "item") else token)
             if "\n" in self.tok.decode(out[-1:]):
+                termination_reason = "newline"
                 break
+        else:
+            if len(out) >= 128:
+                termination_reason = "max_tokens"
         text = self.tok.decode(out)
+        self.last_generation = {
+            "raw_text": text,
+            "token_count": len(out),
+            "termination_reason": termination_reason,
+            "semantic_wait": text.split("\n", 1)[0].strip() == "<wait>",
+        }
         line = text.split("\n")[0].strip() if "\n" in text else "<wait>"
         edits = [] if line in ("", "<wait>") else [e.strip() for e in line.split(" ; ") if e.strip()]
         answer = self.embed(mx.array(self.tok.encode(" " + (" ; ".join(edits) or "<wait>") + "\n")))
@@ -162,7 +175,7 @@ class Handler(SimpleHTTPRequestHandler):
                 t0 = time.time()
                 frames = np.frombuffer(base64.b64decode(body["frames"]), dtype=np.float16).reshape(int(body["n"]), 512)
                 metadata = {key: body[key] for key in ("source", "audio_end_s", "captured_s", "frame_start",
-                                                      "frame_end", "word_index") if key in body}
+                                                      "frame_end", "word_index", "is_audio_tail") if key in body}
                 event_index = len(self.model.events) + 1
                 if self.trace:
                     self.trace.write("model.request", event_index=event_index, word=body.get("word", ""),
@@ -174,6 +187,9 @@ class Handler(SimpleHTTPRequestHandler):
                         self.trace.write("model.error", event_index=event_index, error=str(error))
                     return self.reply({"error": str(error)}, status=500)
                 ev = {"word": body.get("word", ""), "edits": edits, "seconds": round(time.time() - t0, 3)}
+                generation = getattr(self.model, "last_generation", None)
+                if isinstance(generation, dict):
+                    ev["generation"] = dict(generation)
                 # These describe the input stream; they are never given to the decoder.
                 ev.update(metadata)
                 ev["frames"] = len(frames)

@@ -23,7 +23,7 @@ import torch
 import nemo.collections.asr as nemo_asr
 from omegaconf import OmegaConf
 
-from live_boundaries import plan_segments
+from live_boundaries import plan_segments, plan_audio_tail
 from boundary_calibration import load_policy
 
 MODEL = "nvidia/stt_en_fastconformer_hybrid_large_streaming_multi"
@@ -41,6 +41,7 @@ def main():
     parser.add_argument("--trace-jsonl", "--events-jsonl", dest="trace_jsonl", type=Path)
     parser.add_argument("--boundary-policy", type=Path, help="frozen TRAIN/VALID-calibrated timing policy; no reference timestamps at runtime")
     parser.add_argument("--frames-npy", type=Path, help="optional local encoder-feature capture for cached/online parity diagnostics")
+    parser.add_argument("--flush-audio-tail", action="store_true", help="experimental causal adapter: decode actual remaining frames once at EOF or capture stop")
     args = parser.parse_args()
     policy = load_policy(args.boundary_policy) if args.boundary_policy else None
     source = "wav" if args.wav else "microphone"
@@ -206,6 +207,23 @@ def main():
                 if encode(feats, int(flen[0]), final=True):
                     update_words()
                 send_ready(final=True)
+                if args.flush_audio_tail and frames:
+                    all_frames = torch.cat(frames, dim=-1)[0].T.float().cpu().numpy().astype(np.float16)
+                    tail = plan_audio_tail(sent_frames, len(all_frames))
+                    if tail:
+                        first, end = tail
+                        new = all_frames[first:end]
+                        metadata = {"session_id": session_id, "source": source,
+                                    "audio_end_s": min(len(audio) / SR, end * frame_s),
+                                    "captured_s": len(audio) / SR, "frame_start": first,
+                                    "frame_end": end, "word_index": sent_words, "is_audio_tail": True}
+                        trace("model.request", word="", n=len(new), **metadata)
+                        t0 = time.monotonic()
+                        result = post("/api/frames", {"frames": base64.b64encode(new.tobytes()).decode(),
+                                                     "n": len(new), "word": "", **metadata})
+                        trace("model.result", word="", post_s=round(time.monotonic() - t0, 6), result=result, **metadata)
+                        sent_frames = end
+                        print(f"  audio tail -> {' ; '.join(result['edits']) or '<wait>'}   ({result['seconds']} s)", flush=True)
             trace("source.end", reason=reason, captured_s=len(audio) / SR, sent_words=sent_words, sent_frames=sent_frames)
     except BaseException as error:
         trace("source.error", error=type(error).__name__, message=str(error), captured_s=len(audio) / SR)

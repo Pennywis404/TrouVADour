@@ -2,11 +2,21 @@
 import unittest
 import importlib.util
 
-from live_boundaries import plan_segments
+from live_boundaries import plan_segments, plan_audio_tail
 from boundary_calibration import BoundaryPolicy
 
 
 class BoundaryTests(unittest.TestCase):
+    def test_final_tail_delivers_missing_speech_without_repeating_frames(self):
+        self.assertEqual(plan_audio_tail(74, 93), (74, 92))
+        self.assertIsNone(plan_audio_tail(92, 93))
+        with self.assertRaises(ValueError):
+            plan_audio_tail(0, 93)
+        with self.assertRaises(ValueError):
+            plan_audio_tail(75, 93)
+        with self.assertRaises(ValueError):
+            plan_audio_tail(94, 93)
+
     def test_frozen_policy_changes_only_boundaries_and_keeps_cursor_monotone(self):
         words = [{"word": "a", "start_offset": 0, "end_offset": 5},
                  {"word": "house", "start_offset": 5, "end_offset": 9},

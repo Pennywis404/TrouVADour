@@ -448,7 +448,7 @@ function pollAudio(session) {
     session.pollFailed = !res;
     if (!res || !res.events.length || live !== session) return;
     for (const ev of res.events) {
-      session.tokens.push({ type: "word", text: ev.word });
+      if (!ev.is_audio_tail) session.tokens.push({ type: "word", text: ev.word });
       session.times.push(ev.seconds);
       if (ev.source) session.source = ev.source;
       for (const line of ev.edits) {
@@ -458,10 +458,11 @@ function pollAudio(session) {
     since += res.events.length;
     const avgMs = 1000 * session.times.reduce((a, b) => a + b, 0) / session.times.length;
     const source = session.source === "wav" ? "recorded audio stream" : session.source === "microphone" ? "microphone stream" : "audio stream";
-    $("liveStatus").textContent = `${source} · ${since} words · ${session.lines.length} edits · ${avgMs.toFixed(0)} ms/model step`;
+    const wordCount = session.tokens.filter((token) => token.type === "word").length;
+    $("liveStatus").textContent = `${source} · ${wordCount} words · ${since} model steps · ${session.lines.length} edits · ${avgMs.toFixed(0)} ms/model step`;
     if (!session.framed && session.scene.sceneBox()) { fitScene(session.scene); session.framed = true; }
     renderLive();
-    pendingRenderEvidence.push({ session, word_count: since, edit_count: session.lines.length,
+    pendingRenderEvidence.push({ session, word_count: wordCount, edit_count: session.lines.length,
       rejected_edits: [...session.rejections],
       warnings: [...session.scene.log, ...session.rejections.map(({ line }) => `Rejected model edit: ${line}`)] });
   }, 300);
