@@ -23,4 +23,5 @@ encoder-test/.env
 # Trained weights and run logs stay local (too large for git)
 adapters/**/*.safetensors
 adapters/**/wandb/
+adapters/**/dev-predictions-*.json
 viewer/assets/

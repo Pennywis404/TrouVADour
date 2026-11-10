@@ -1,4 +1,18 @@
-# TrouVADour recording checklist
+# VoxScene recording checklist
+
+## Current recorded demo
+
+The [complete planter take](media/voxscene-palms-complete.mp4) adds three stylized trees
+to three supplied planters. It completes **after speech and WAV end**; it does not pass
+the during-speech acceptance criterion below. The house-and-trees take and a new take
+changing voice and wording both fail. See the [recovery report](TREE_RECOVERY_2026-11-10.md)
+for the selected checkpoint, timings, provenance and morning controls.
+
+To reproduce the bounded planter scenario, choose **Examples → Opus v0.3.1 (training
+data) · valid → example 126**, connect the model, then select **This example's scene**.
+The deck and three purple planters are initial context. Replay
+`data/audio/eleven_v3/6c0f7fedfc47e4c5.wav` with the client below; only the three trees
+are requested new geometry. Do not start this request from an empty scene.
 
 ## Acceptance
 
@@ -13,13 +27,13 @@ and recording as well: a renderer acknowledgement is not proof of semantic corre
 ## Start a take
 
 Run one local model workload at a time. Commands below use existing environments and cached
-weights; they were prepared while waiting for the GPU window. They do not establish a fresh
-end-to-end result by themselves.
+weights. Commands alone do not establish a fresh end-to-end result.
 
 1. From the repository root, start the decoder:
 
    ```bash
-   HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv/bin/python audio-bridge/live_server_audio.py
+   HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv/bin/python audio-bridge/live_server_audio.py \
+     --adapter adapters/audio-build-causal-tree-20261110-a1
    ```
 
 2. Open `http://127.0.0.1:8765/viewer/` and click **connect model**. Choose an empty scene for
@@ -30,10 +44,13 @@ end-to-end result by themselves.
    ```bash
    PYTORCH_ENABLE_MPS_FALLBACK=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
      encoder-test/.venv/bin/python audio-bridge/live_mic.py \
+     --boundary-policy adapters/audio-build-causal-tree-20261110-a1/boundary_policy.json \
+     --flush-audio-tail \
      --trace-jsonl data/runs/live/client-microphone-TAKE.jsonl
    ```
 
-4. Speak in English. End the take with Ctrl+C, which flushes the remaining encoder tail.
+4. Speak in English. End the take with Ctrl+C. The opt-in flag sends one bounded remaining
+   audio segment at capture stop or WAV EOF; it does not flush on conversational pauses.
    Stop the client before resetting/reconnecting the viewer. A stale session or a revision
    to an already emitted CTC prefix fails visibly and requires a fresh take.
 
@@ -55,7 +72,9 @@ For each key, reset/connect the empty viewer scene and replace `KEY` and `TAKE` 
 ```bash
 PYTORCH_ENABLE_MPS_FALLBACK=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
   encoder-test/.venv/bin/python audio-bridge/live_mic.py \
-  data/audio/eleven_v3/KEY.wav --trace-jsonl data/runs/live/client-TAKE.jsonl
+  data/audio/eleven_v3/KEY.wav \
+  --boundary-policy adapters/audio-build-causal-tree-20261110-a1/boundary_policy.json \
+  --flush-audio-tail --trace-jsonl data/runs/live/client-TAKE.jsonl
 ```
 
 WAV replay is progressive and uses runtime CTC boundaries, not gold TTS alignment. Label the
@@ -77,7 +96,10 @@ python3 audio-bridge/summarize_live.py \
   --out data/runs/live/summary-TAKE.json
 ```
 
-Use the actual WAV duration, not the final CTC timestamp. The summary compares wall time
+Use the actual WAV duration, not the final CTC timestamp. Add `--speech-end SECONDS` when
+an independently measured speech endpoint or approximate TTS reference is available;
+label that reference. Exclude supplied initial objects when timing newly requested geometry.
+The summary compares wall time
 since capture began: `captured_s` alone can conceal an input backlog. For a microphone take
 with no measured end time, omit `--audio-duration`; pre-end timing remains unverified.
 

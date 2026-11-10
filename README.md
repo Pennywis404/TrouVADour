@@ -10,12 +10,13 @@ The current experiment uses English speech.
 The full local pipeline runs. Getting it to build the right scene consistently is
 still the hard part. This is a research prototype, and I'm keeping the results visible.
 
-![A real VoxScene audio-model run](docs/media/voxscene-live.jpg)
+![VoxScene placing three trees on the three starting planters](docs/media/voxscene-palms-complete.jpg)
 
-*Recorded speech streamed through the actual model. The yellow house appears during
-the audio; the two requested trees are missing. This is a partial result.*
+*One complete recorded validation scenario: the starting scene contains three planters;
+the model adds a stylized tree to each and commits them. This run finishes after the
+utterance ends. It is a constrained demo, not a live-human or general-reliability result.*
 
-[Watch that recorded-audio run](docs/media/voxscene-recorded-demo.mp4) ·
+[Watch the complete recorded-audio run](docs/media/voxscene-palms-complete.mp4) ·
 [Explore the UI in Figma](https://www.figma.com/design/nzUPxxgGYUeKG6F1ufNLff?node-id=4-139)
 
 ## What I've built
@@ -33,14 +34,17 @@ so I can check when something appeared and where a failure started.
 
 ## Where it is today
 
-The latest three recorded-audio checks produced a house without its garage, a house
-without its trees, and a window panel instead of benches. **None of the three final
-scenes fully matched the request.** Live-human microphone quality is still unverified.
+The first three fixed recorded-audio requests all failed to produce their complete
+scenes. A focused follow-up now completes the three-planter scenario above. The
+house-and-trees request still fails, and a new test changing both the voice and wording
+also fails. **I don't yet have reliable live-human or during-speech scene completion.**
 
-The latest adaptation used 720 training examples and improved exact edit-operation
-F1 from **8.6% to 13.2%** on 13 fixed validation examples. That's a small diagnostic,
-not scene accuracy or a general benchmark. The [verification notes](docs/ALIGNMENT_VERIFICATION_2026-11-10.md)
-include the failed takes, timings and training details.
+For that recovery experiment, I delayed training targets until their reference audio
+cut was available, increased tree-example sampling, added a tree validation case and
+delivered the final audio frames that were previously left unused. The
+[tree-recovery notes](docs/TREE_RECOVERY_2026-11-10.md) contain the successful take and
+the failures. Earlier [verification notes](docs/ALIGNMENT_VERIFICATION_2026-11-10.md)
+preserve the original three-case results and adaptation metrics.
 
 My next priority is better supervision: consistent audio boundaries, correct scene labels,
 more varied instructions and a separate real-voice evaluation. The
@@ -98,13 +102,13 @@ You'll also need the FastConformer and Qwen base weights, plus the trained LoRA 
 projector. **The trained weights and test WAVs are local artifacts; a fresh clone doesn't
 include them.** The tracked adapter directories contain experiment metadata.
 
-With those artifacts available, these commands reproduce the latest 720-example experiment.
+With those artifacts available, these commands use the constrained tree-recovery adapter.
 Start the server from the repository root:
 
 ```bash
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
   .venv/bin/python audio-bridge/live_server_audio.py \
-  --adapter adapters/audio-build-ctc720-20261110-a1
+  --adapter adapters/audio-build-causal-tree-20261110-a1
 ```
 
 Open [the model studio](http://127.0.0.1:8765/viewer/) and click **connect model**.
@@ -113,12 +117,18 @@ In another terminal, start the microphone client:
 ```bash
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTORCH_ENABLE_MPS_FALLBACK=1 \
   encoder-test/.venv/bin/python audio-bridge/live_mic.py \
-  --boundary-policy adapters/audio-build-ctc720-20261110-a1/boundary_policy.json
+  --boundary-policy adapters/audio-build-causal-tree-20261110-a1/boundary_policy.json \
+  --flush-audio-tail
 ```
 
 Pass a WAV path after `live_mic.py` to replay recorded audio progressively. Stop the client
 before resetting the scene. The [recording checklist](docs/TONIGHT_DEMO.md) covers traces
 and the fixed test inputs.
+
+For the recorded planter demo, choose **Examples → Opus v0.3.1 (training data) · valid →
+example 126**, connect the model, and select **This example's scene**. Use
+`data/audio/eleven_v3/6c0f7fedfc47e4c5.wav` as the client's audio path. The initial deck
+and planters are supplied context; the three new trees come from model predictions.
 
 ## Notes and credits
 

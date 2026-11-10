@@ -1,0 +1,27 @@
+baseline step 0: valid loss 0.253 | word acc 80% | edit precision 3% | edit recall 2% | edit F1 2% | exact 0% | tree operation F1 0% | tree exact 0% | general F1 3% on the same 14 DEV examples (saved)
+step 25/100  train loss 0.077  1.07 s/step
+  step 25: valid loss 0.237 | word acc 83% | edit precision 6% | edit recall 7% | edit F1 6% | exact 7% | tree operation F1 0% | tree exact 0% | general F1 7% on the same 14 DEV examples (saved)
+step 50/100  train loss 0.054  1.94 s/step
+  step 50: valid loss 0.226 | word acc 81% | edit precision 6% | edit recall 7% | edit F1 6% | exact 0% | tree operation F1 0% | tree exact 0% | general F1 7% on the same 14 DEV examples
+step 75/100  train loss 0.020  2.28 s/step
+  step 75: valid loss 0.263 | word acc 80% | edit precision 10% | edit recall 11% | edit F1 10% | exact 0% | tree operation F1 67% | tree exact 0% | general F1 9% on the same 14 DEV examples (saved)
+step 100/100  train loss 0.015  2.66 s/step
+  step 100: valid loss 0.269 | word acc 79% | edit precision 6% | edit recall 7% | edit F1 6% | exact 0% | tree operation F1 67% | tree exact 0% | general F1 4% on the same 14 DEV examples
+selected step 75: valid loss 0.263 | word acc 80% | edit precision 10% | edit recall 11% | edit F1 10% | exact 0% | tree operation F1 67% | tree exact 0% | general F1 9%
+
+example (word: gold | predicted):
+         and: <wait> | <wait>
+        take: <wait> | <wait>
+         the: <wait> | <wait>
+        take: <wait> | <wait>
+        away: <wait> | <wait>
+         the: <wait> | <wait>
+         one: <wait> | <wait>
+          on: <wait> | <wait>
+         the: <wait> | <wait>
+       right: <wait> | <wait>
+         and: <wait> | <wait>
+       under: <wait> | <wait>
+          it: <wait> | <wait>
+     <final>: - shield3 | - shield2   <-- differs
+done in 7.7 min -> adapters/audio-build-causal-tree-20261110-a1

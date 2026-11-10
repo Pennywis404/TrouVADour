@@ -82,12 +82,15 @@ class StreamHTTPTest(unittest.TestCase):
                 model.last_generation = {"raw_text": " <wait>\n", "token_count": 3,
                                          "termination_reason": "newline", "semantic_wait": True}
                 observed = request("/api/frames", {
-                    "frames": "", "n": 0, "word": "wait", "session_id": session["session_id"],
+                    "frames": "", "n": 0, "word": "", "is_audio_tail": True,
+                    "session_id": session["session_id"],
                 })
                 self.assertEqual(observed["generation"], model.last_generation)
+                self.assertIs(observed["is_audio_tail"], True)
                 rows = [json.loads(line) for line in trace.path.read_text().splitlines()]
                 self.assertEqual(rows[-1]["eventName"], "model.result")
                 self.assertEqual(rows[-1]["generation"], model.last_generation)
+                self.assertIs(rows[-1]["is_audio_tail"], True)
                 request("/api/reset", {"scene_before": ["+ base: box"]})
                 self.assertEqual(request("/api/events?since=0")["events"], [])
                 self.assertEqual(model.scene, ["+ base: box"])
