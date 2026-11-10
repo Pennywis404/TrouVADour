@@ -16,6 +16,8 @@ import base64
 import json
 import threading
 import time
+import uuid
+from datetime import datetime
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
@@ -32,6 +34,30 @@ ROOT = Path(__file__).resolve().parent.parent
 BASE_MODEL = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
 STACK = 2
 lock = threading.Lock()
+
+
+class LiveTrace:
+    """One local JSONL per take, with no raw frame payloads or model weights."""
+
+    def __init__(self, directory, adapter):
+        self.directory = Path(directory)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.adapter = str(adapter)
+        self.session_id = None
+
+    def start(self, scene_before):
+        self.session_id = uuid.uuid4().hex[:12]
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        self.path = self.directory / f"{stamp}-{self.session_id}.jsonl"
+        self.write("session.started", model=BASE_MODEL, adapter=self.adapter, scene_before=scene_before)
+
+    def write(self, event_name, **details):
+        if self.session_id is None:
+            return
+        row = {"timeMs": round(time.time() * 1000), "eventName": event_name,
+               "session_id": self.session_id, **details}
+        with self.path.open("a") as output:
+            output.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 class Projector(nn.Module):  # same as c4_hear.py / c5_build.py
@@ -106,9 +132,14 @@ class AudioStream:
 
 class Handler(SimpleHTTPRequestHandler):
     model: AudioStream = None
+    trace: LiveTrace = None
 
     def do_GET(self):
         url = urlparse(self.path)
+        if url.path == "/api/health":
+            return self.reply({"ok": True, "audio": True, "mode": "streaming_audio",
+                               "model": BASE_MODEL, "words": len(self.model.events),
+                               "session_id": self.trace.session_id if self.trace else None})
         if url.path == "/api/events":
             since = int(parse_qs(url.query).get("since", ["0"])[0])
             return self.reply({"events": self.model.events[since:]})
@@ -118,23 +149,56 @@ class Handler(SimpleHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         with lock:
             if self.path == "/api/reset":
-                self.model.reset(body.get("scene_before", []))
-                return self.reply({"ok": True, "audio": True})
+                scene_before = body.get("scene_before", [])
+                self.model.reset(scene_before)
+                if self.trace:
+                    self.trace.start(scene_before)
+                return self.reply({"ok": True, "audio": True,
+                                   "session_id": self.trace.session_id if self.trace else None})
             if self.path == "/api/frames":
+                if self.trace and body.get("session_id") != self.trace.session_id:
+                    self.trace.write("model.stale_session", received_session_id=body.get("session_id"))
+                    return self.reply({"error": "Scene changed. Stop and restart live_mic.py before continuing."}, status=409)
                 t0 = time.time()
                 frames = np.frombuffer(base64.b64decode(body["frames"]), dtype=np.float16).reshape(int(body["n"]), 512)
-                edits = self.model.feed(frames, body.get("word", ""))
+                metadata = {key: body[key] for key in ("source", "audio_end_s", "captured_s", "frame_start",
+                                                      "frame_end", "word_index") if key in body}
+                event_index = len(self.model.events) + 1
+                if self.trace:
+                    self.trace.write("model.request", event_index=event_index, word=body.get("word", ""),
+                                     frames=len(frames), **metadata)
+                try:
+                    edits = self.model.feed(frames, body.get("word", ""))
+                except Exception as error:
+                    if self.trace:
+                        self.trace.write("model.error", event_index=event_index, error=str(error))
+                    return self.reply({"error": str(error)}, status=500)
                 ev = {"word": body.get("word", ""), "edits": edits, "seconds": round(time.time() - t0, 3)}
+                # These describe the input stream; they are never given to the decoder.
+                ev.update(metadata)
+                ev["frames"] = len(frames)
+                ev["received_at"] = t0
+                ev["ready_at"] = time.time()
+                ev["event_index"] = event_index
+                ev["session_id"] = self.trace.session_id if self.trace else None
                 self.model.events.append(ev)
+                if self.trace:
+                    self.trace.write("model.result", **{key: value for key, value in ev.items() if key != "session_id"})
                 print(f"{ev['word']:>12} -> {' ; '.join(edits) or '<wait>'}   ({ev['seconds']} s)", flush=True)
                 return self.reply(ev)
+            if self.path == "/api/rendered":
+                if self.trace and body.get("session_id") == self.trace.session_id:
+                    self.trace.write("viewer.applied", word_count=body.get("word_count"),
+                                     edit_count=body.get("edit_count"), shown_at_ms=body.get("shown_at_ms"),
+                                     warnings=body.get("warnings", []), rejected_edits=body.get("rejected_edits", []))
+                return self.reply({"ok": True})
             if self.path == "/api/feed":
                 return self.reply({"edits": [], "seconds": 0, "error": "audio server: speak into live_mic.py"})
         self.send_error(404)
 
-    def reply(self, data):
+    def reply(self, data, status=200):
         raw = json.dumps(data).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
@@ -149,12 +213,16 @@ def main():
     ap.add_argument("--adapter", default=str(ROOT / "adapters/audio-build"))
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-cache", action="store_true", help="re-read the whole context at every word (old behaviour)")
+    ap.add_argument("--trace-dir", default=str(ROOT / "data/runs/live"), help="local JSONL traces, one per reset/take")
     args = ap.parse_args()
     print(f"loading {BASE_MODEL} + {args.adapter} (audio, {'no cache' if args.no_cache else 'KV cache'})")
     Handler.model = AudioStream(args.adapter, use_cache=not args.no_cache)
+    Handler.trace = LiveTrace(args.trace_dir, args.adapter)
+    Handler.trace.start([])
     server = HTTPServer(  # one thread: MLX runs only in the thread that loaded the model
         ("127.0.0.1", args.port), partial(Handler, directory=str(ROOT)))
     print(f"open http://127.0.0.1:{args.port}/viewer/ , press 'live', then run live_mic.py")
+    print(f"traces: {Path(args.trace_dir).resolve()} (one file per take)")
     server.serve_forever()
 
 

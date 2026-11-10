@@ -1,126 +1,212 @@
-"""Live mic client for the audio model: streaming FastConformer (480 ms look-ahead) + CTC words as
-word-end signal. Each time a word is finished, the encoder frames since the previous word are sent
-to live_server_audio.py, which answers with the edits (shown here and in the viewer).
+"""Stream mic (or a real-time WAV replay) through acoustic features to the audio model.
 
-A word counts as finished when the CTC writes the next one, or after PAUSE_S without change.
-("um"/"uh" are often not written by the CTC: their audio still goes with the next word.)
+CTC supplies word-end boundaries and trace labels only. The model receives
+FastConformer frames, never transcript text or dataset/gold alignments.
 
-Usage (server already running):
-  cd encoder-test && PYTORCH_ENABLE_MPS_FALLBACK=1 uv run python ../audio-bridge/live_mic.py
-  ... or replay a file instead of the mic:  ... live_mic.py ../audio-bridge/c1.wav
+  cd encoder-test && PYTORCH_ENABLE_MPS_FALLBACK=1 uv run python ../audio-bridge/live_mic.py [file.wav]
+  --trace-jsonl PATH saves input/chunk/CTC/request/result events without raw audio/vectors.
 """
+import argparse
 import base64
 import copy
+from datetime import datetime, timezone
 import json
+from pathlib import Path
 import subprocess
-import sys
 import time
 import urllib.request
+import urllib.error
 
 import numpy as np
 import torch
 import nemo.collections.asr as nemo_asr
 from omegaconf import OmegaConf
 
+from live_boundaries import plan_segments
+
 MODEL = "nvidia/stt_en_fastconformer_hybrid_large_streaming_multi"
-SERVER = "http://127.0.0.1:8765"
 DEVICE, RIGHT, SR = "mps", 6, 16000
 READ_MS = 40
-SAFE_FRAMES = 4  # last feature frames can still change (STFT padding at the edge)
+SAFE_FRAMES = 4  # centered STFT's most recent frames can still change
 PAUSE_S = 0.8
+ROOT = Path(__file__).resolve().parent.parent
 
 
-def first_or_rest(v, first):
-    return (v[0] if first else v[1]) if isinstance(v, list) else v
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("wav", nargs="?", help="replay this WAV progressively, at its original pace")
+    parser.add_argument("--server", default="http://127.0.0.1:8765")
+    parser.add_argument("--trace-jsonl", "--events-jsonl", dest="trace_jsonl", type=Path)
+    args = parser.parse_args()
+    source = "wav" if args.wav else "microphone"
+    trace_path = args.trace_jsonl or ROOT / "data/runs/live" / f"client-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.jsonl"
+    trace_path.parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    trace_file = trace_path.open("a", buffering=1)
 
+    def trace(event, **fields):
+        trace_file.write(json.dumps({"event": event, "timestamp": datetime.now(timezone.utc).isoformat(),
+                                    "elapsed_s": round(time.monotonic() - started, 6), "source": source, **fields}) + "\n")
 
-def post(path, body):
-    req = urllib.request.Request(SERVER + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    return json.load(urllib.request.urlopen(req))
+    def post(path, body):
+        request = urllib.request.Request(args.server.rstrip("/") + path, data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            message = error.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Model server rejected the stream (HTTP {error.code}): {message}") from error
 
+    model = nemo_asr.models.ASRModel.from_pretrained(MODEL, map_location=DEVICE)
+    model.eval()
+    decoding = copy.deepcopy(model.cfg.aux_ctc.decoding)
+    OmegaConf.set_struct(decoding, False)
+    decoding.compute_timestamps = True
+    decoding.ctc_timestamp_type = "word"
+    model.change_decoding_strategy(decoding, decoder_type="ctc")
+    attention = next(a for a in model.encoder.att_context_size_all if a[1] == RIGHT)
+    model.encoder.set_default_att_context_size(attention)
+    model.encoder.setup_streaming_params()
+    cfg = model.encoder.streaming_cfg
+    preprocessing = copy.deepcopy(model._cfg.preprocessor)
+    OmegaConf.set_struct(preprocessing, False)
+    preprocessing.dither, preprocessing.pad_to = 0.0, 0
+    # The cached checkpoint uses NA, also used by offline c3_frames.py.
+    # Prefix CMVN would change cached features; never silently claim parity.
+    if str(preprocessing.normalize).lower() not in ("na", "none"):
+        raise RuntimeError(f"Streaming needs a causal normalization policy; checkpoint uses {preprocessing.normalize!r}")
+    pre = model.from_config_dict(preprocessing).eval()
+    frame_s = float(preprocessing.window_stride) * int(model.encoder.subsampling_factor)
+    if abs(frame_s - 0.08) > 1e-6:
+        raise RuntimeError(f"Expected 80 ms encoder frames, got {frame_s}")
 
-model = nemo_asr.models.ASRModel.from_pretrained(MODEL, map_location=DEVICE)
-model.eval()
-model.change_decoding_strategy(decoder_type="ctc")
-att = next(a for a in model.encoder.att_context_size_all if a[1] == RIGHT)
-model.encoder.set_default_att_context_size(att)
-model.encoder.setup_streaming_params()
-cfg = model.encoder.streaming_cfg
-pcfg = copy.deepcopy(model._cfg.preprocessor)
-OmegaConf.set_struct(pcfg, False)
-pcfg.dither, pcfg.pad_to = 0.0, 0
-pre = model.from_config_dict(pcfg).eval()
+    def first_or_rest(value, first):
+        return value[0 if first else 1] if isinstance(value, (list, tuple)) or OmegaConf.is_list(value) else value
 
-source = ["-re", "-i", sys.argv[1]] if len(sys.argv) > 1 else ["-f", "avfoundation", "-i", ":0"]
-mic = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", *source, "-ac", "1", "-ar", str(SR), "-f", "s16le", "-"],
-                       stdout=subprocess.PIPE)
+    sampling_frames = model.encoder.pre_encode.get_sampling_frames()
+    audio = np.zeros(0, dtype=np.float32)
+    frames = []
+    idx = sent_frames = sent_words = 0
+    c_ch, c_t, c_len = model.encoder.get_initial_cache_state(batch_size=1)
+    last_change_s, last_text, words = 0.0, "", []
+    emitted_labels = []
 
-audio = np.zeros(0, dtype=np.float32)
-frames = []  # encoder outputs (1, D, n)
-idx = 0
-c_ch, c_t, c_len = model.encoder.get_initial_cache_state(batch_size=1)
-sent_words, sent_frames, last_change, last_text = 0, 0, time.time(), ""
-
-
-def encode(feats, ready):
-    global idx, c_ch, c_t, c_len
-    changed = False
-    while True:
-        first = idx == 0
-        chunk = first_or_rest(cfg.chunk_size, first)
-        if idx + chunk > ready:
-            return changed
-        cache_n = first_or_rest(cfg.pre_encode_cache_size, first)
-        x = feats[:, :, idx:idx + chunk]
-        ctx = feats[:, :, max(0, idx - cache_n):idx]
-        x = torch.cat([torch.zeros(1, x.size(1), cache_n - ctx.size(-1)), ctx, x], dim=-1).to(DEVICE)
-        enc, enc_len, c_ch, c_t, c_len = model.encoder.cache_aware_stream_step(
-            processed_signal=x, processed_signal_length=torch.tensor([x.size(-1)], device=DEVICE),
-            cache_last_channel=c_ch, cache_last_time=c_t, cache_last_channel_len=c_len,
-            keep_all_outputs=False, drop_extra_pre_encoded=0 if first else cfg.drop_extra_pre_encoded)
-        frames.append(enc[:, :, :int(enc_len[0])])
-        idx += first_or_rest(cfg.shift_size, first)
-        changed = True
-
-
-def ctc_words():
-    allf = torch.cat(frames, dim=-1)
-    hyp = model.ctc_decoding.ctc_decoder_predictions_tensor(
-        decoder_outputs=model.ctc_decoder(encoder_output=allf),
-        decoder_lengths=torch.tensor([allf.size(-1)], device=DEVICE), return_hypotheses=False)[0]
-    return (hyp.text if hasattr(hyp, "text") else hyp).split()
-
-
-def send(word):
-    """Frames since the previous word -> server."""
-    global sent_frames, sent_words
-    allf = torch.cat(frames, dim=-1)[0].T.float().cpu().numpy().astype(np.float16)  # (T, 512)
-    new = allf[sent_frames:]
-    sent_frames, sent_words = len(allf), sent_words + 1
-    r = post("/api/frames", {"frames": base64.b64encode(new.tobytes()).decode(), "n": len(new), "word": word})
-    print(f"{word:>12} -> {' ; '.join(r['edits']) or '<wait>'}   ({r['seconds']} s)", flush=True)
-
-
-print(f"lookahead {RIGHT * 80} ms | speak (Ctrl+C to stop)\n", flush=True)
-try:
-    with torch.inference_mode():
-        while True:
-            raw = mic.stdout.read(SR * READ_MS // 1000 * 2)
-            if not raw:
+    def encode(feats, ready, *, final=False):
+        nonlocal idx, c_ch, c_t, c_len
+        changed = False
+        while idx < ready:
+            first = idx == 0
+            chunk = int(first_or_rest(cfg.chunk_size, first))
+            remaining = ready - idx
+            if remaining < chunk and not final:
                 break
-            audio = np.concatenate([audio, np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768])
-            sig = torch.from_numpy(audio)[None]
-            feats, flen = pre(input_signal=sig, length=torch.tensor([sig.size(1)]))
-            if encode(feats, int(flen[0]) - SAFE_FRAMES):
-                words = ctc_words()
-                if " ".join(words) != last_text:
-                    last_text, last_change = " ".join(words), time.time()
-                while sent_words < len(words) - 1:  # every word but the last is finished
-                    send(words[sent_words])
-            if frames and sent_words < len(last_text.split()) and time.time() - last_change > PAUSE_S:
-                send(last_text.split()[sent_words])  # a pause ends the last word
-    for w in last_text.split()[sent_words:]:  # end of a replayed file: flush the remaining words
-        send(w)
-except KeyboardInterrupt:
-    pass
-mic.terminate()
+            if remaining < int(first_or_rest(sampling_frames, first)):
+                if final:
+                    trace("encoder.tail_skipped", input_frames=remaining, captured_s=len(audio) / SR)
+                break
+            cache_n = int(first_or_rest(cfg.pre_encode_cache_size, first))
+            x = feats[:, :, idx:idx + min(chunk, remaining)]
+            ctx = feats[:, :, max(0, idx - cache_n):idx]
+            x = torch.cat([torch.zeros(1, x.size(1), cache_n - ctx.size(-1)), ctx, x], dim=-1).to(DEVICE)
+            last_chunk = final and idx + int(first_or_rest(cfg.shift_size, first)) >= ready
+            t0 = time.monotonic()
+            enc, enc_len, c_ch, c_t, c_len = model.encoder.cache_aware_stream_step(
+                processed_signal=x, processed_signal_length=torch.tensor([x.size(-1)], device=DEVICE),
+                cache_last_channel=c_ch, cache_last_time=c_t, cache_last_channel_len=c_len,
+                keep_all_outputs=last_chunk, drop_extra_pre_encoded=0 if first else cfg.drop_extra_pre_encoded)
+            frames.append(enc[:, :, :int(enc_len[0])])
+            trace("encoder.chunk", input_frame_start=idx, input_frames=x.size(-1), output_frames=int(enc_len[0]),
+                  available_frames=sum(f.size(-1) for f in frames), captured_s=len(audio) / SR,
+                  final=last_chunk, encode_s=round(time.monotonic() - t0, 6))
+            idx += int(first_or_rest(cfg.shift_size, first))
+            changed = True
+        return changed
+
+    def ctc_words():
+        all_frames = torch.cat(frames, dim=-1)
+        hypothesis = model.ctc_decoding.ctc_decoder_predictions_tensor(
+            decoder_outputs=model.ctc_decoder(encoder_output=all_frames),
+            decoder_lengths=torch.tensor([all_frames.size(-1)], device=DEVICE), return_hypotheses=True)[0]
+        timestamps = getattr(hypothesis, "timestamp", None)
+        if not isinstance(timestamps, dict) or "word" not in timestamps:
+            raise RuntimeError("NeMo returned no CTC word offsets; refusing untimed acoustic segmentation")
+        return timestamps["word"]
+
+    def send_ready(*, final=False):
+        nonlocal sent_frames, sent_words
+        if not frames:
+            return
+        all_frames = torch.cat(frames, dim=-1)[0].T.float().cpu().numpy().astype(np.float16)
+        for segment in plan_segments(words, sent_words, sent_frames, len(all_frames), final=final, frame_s=frame_s):
+            new = all_frames[segment.frame_start:segment.frame_end]
+            metadata = {"session_id": session_id, "source": source, "audio_end_s": segment.audio_end_s, "captured_s": len(audio) / SR,
+                        "frame_start": segment.frame_start, "frame_end": segment.frame_end, "word_index": segment.index}
+            trace("model.request", word=segment.word, n=len(new), **metadata)
+            t0 = time.monotonic()
+            result = post("/api/frames", {"frames": base64.b64encode(new.tobytes()).decode(), "n": len(new),
+                                          "word": segment.word, **metadata})
+            trace("model.result", word=segment.word, post_s=round(time.monotonic() - t0, 6), result=result, **metadata)
+            sent_frames, sent_words = segment.frame_end, segment.index + 1
+            emitted_labels.append(segment.word)
+            print(f"{segment.word:>12} -> {' ; '.join(result['edits']) or '<wait>'}   ({result['seconds']} s; audio {segment.audio_end_s:.2f}s)", flush=True)
+
+    def update_words():
+        nonlocal words, last_text, last_change_s
+        words = ctc_words()
+        labels = [str(w["word"]) for w in words]
+        text = " ".join(labels)
+        if text != last_text:
+            trace("ctc.hypothesis", words=[{"word": str(w["word"]), "start_offset": int(w["start_offset"]),
+                                          "end_offset": int(w["end_offset"])} for w in words], captured_s=len(audio) / SR)
+            if labels[:len(emitted_labels)] != emitted_labels:
+                trace("ctc.revised_committed", emitted=emitted_labels, hypothesis=labels, captured_s=len(audio) / SR)
+                raise RuntimeError("CTC revised an already emitted word boundary. Stop, reset the scene and restart the stream; no suffix was silently reassigned.")
+            last_text, last_change_s = text, len(audio) / SR
+
+    with urllib.request.urlopen(args.server.rstrip("/") + "/api/health", timeout=15) as response:
+        session_id = json.load(response).get("session_id")
+    if not session_id:
+        raise RuntimeError("No active audio-model session. Connect the viewer before starting this client.")
+    input_spec = ["-re", "-i", args.wav] if args.wav else ["-f", "avfoundation", "-i", ":0"]
+    mic = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", *input_spec, "-ac", "1", "-ar", str(SR), "-f", "s16le", "-"], stdout=subprocess.PIPE)
+    trace("source.start", file=str(Path(args.wav).resolve()) if args.wav else None, model=MODEL,
+          session_id=session_id, normalize=str(preprocessing.normalize), lookahead_s=RIGHT * frame_s, frame_s=frame_s)
+    print(f"lookahead {RIGHT * 80} ms | {source} | trace {trace_path}\n", flush=True)
+    reason = "eof"
+    try:
+        with torch.inference_mode():
+            try:
+                while True:
+                    raw = mic.stdout.read(SR * READ_MS // 1000 * 2)
+                    if not raw:
+                        break
+                    audio = np.concatenate([audio, np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768])
+                    sig = torch.from_numpy(audio)[None]
+                    feats, flen = pre(input_signal=sig, length=torch.tensor([sig.size(1)]))
+                    if encode(feats, max(0, int(flen[0]) - SAFE_FRAMES)):
+                        update_words()
+                        send_ready()
+                    # Input time, not inference wait time, decides an audio pause.
+                    if words and len(audio) / SR - last_change_s > PAUSE_S:
+                        send_ready(final=True)
+            except KeyboardInterrupt:
+                reason = "interrupted"
+            if len(audio):
+                sig = torch.from_numpy(audio)[None]
+                feats, flen = pre(input_signal=sig, length=torch.tensor([sig.size(1)]))
+                if encode(feats, int(flen[0]), final=True):
+                    update_words()
+                send_ready(final=True)
+            trace("source.end", reason=reason, captured_s=len(audio) / SR, sent_words=sent_words, sent_frames=sent_frames)
+    except BaseException as error:
+        trace("source.error", error=type(error).__name__, message=str(error), captured_s=len(audio) / SR)
+        raise
+    finally:
+        mic.terminate()
+        mic.wait(timeout=5)
+        trace_file.close()
+
+
+if __name__ == "__main__":
+    main()

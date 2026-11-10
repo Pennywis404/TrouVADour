@@ -9,7 +9,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>voice-cad viewer</title>
+<title>TrouVADour · streaming speech to 3D</title>
 <style>
   :root { --bg: #f5f6f8; --panel: #ffffff; --line: #dde1e6; --text: #1d2228; --muted: #7b8591; --accent: #2266ff; --ghost: #e8efff; --done: #1d2228; }
   * { box-sizing: border-box; }
@@ -19,6 +19,8 @@
   select, button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
   button:hover { border-color: var(--accent); }
   #count { color: var(--muted); }
+  #mode { padding: 4px 9px; border-radius: 20px; background: #eef0f3; color: var(--muted); font-size: 12px; }
+  #mode.audio { background: #e6f4eb; color: #237341; }
   aside { overflow: auto; background: var(--panel); border-right: 1px solid var(--line); }
   #list { list-style: none; margin: 0; padding: 0; }
   #list li { padding: 7px 10px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 13px; }
@@ -51,6 +53,14 @@
   #log, #errors { padding-left: 18px; margin: 0; font-size: 12px; }
   #errors { color: #b00020; }
   .muted { color: var(--muted); }
+  @media (max-width: 1000px) {
+    body { grid-template-columns: minmax(0, 1fr); }
+    header { flex-wrap: wrap; }
+    header select { max-width: 100%; }
+    aside, #info { display: none; }
+    #controls, #live { flex-wrap: wrap; }
+    #controls button { flex: 0 0 auto; }
+  }
 </style>
 <script type="importmap">
 { "imports": {
@@ -61,7 +71,8 @@
 </head>
 <body>
 <header>
-  <h1>voice-cad viewer</h1>
+  <h1>TrouVADour</h1>
+  <span id="mode">Saved examples</span>
   <select id="dataset"></select>
   <span id="count"></span>
 </header>
@@ -74,10 +85,11 @@
       <button id="next" title="→">→ next word</button>
       <button id="play" title="space">▶ play</button>
       <button id="end">⏭ end</button>
+      <button id="fit">fit scene</button>
       <span style="flex:1"></span>
       <button id="prev" title="↑">↑ previous</button>
       <button id="after" title="↓">↓ next example</button>
-      <button id="liveToggle" title="talk to the trained model">● live</button>
+      <button id="liveToggle" title="connect to the trained model">● connect model</button>
     </div>
     <div id="live" hidden>
       <select id="liveStart"><option value="empty">start from an empty scene</option><option value="example">start from this example's scene</option></select>

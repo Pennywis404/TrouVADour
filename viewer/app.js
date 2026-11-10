@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Player, Scene } from "./interpreter.js";
+import { replayLiveEdit } from "./live_scene.mjs";
 
 const DATASETS = {
   "Audio model · test (predicted)": "../data/examples/audio_build_test_pred.jsonl",
@@ -163,7 +164,11 @@ function frame() {
   // fit the camera on the final scene of the example
   const p = new Player(current.ex);
   p.playAll();
-  const sb = p.scene.sceneBox(); // full extents, not just centres
+  fitScene(p.scene);
+}
+
+function fitScene(sceneModel) {
+  const sb = sceneModel.sceneBox(); // full extents, not just centres
   const box = sb
     ? new THREE.Box3(new THREE.Vector3(...sb.min), new THREE.Vector3(...sb.max))
     : new THREE.Box3(new THREE.Vector3(-2, 0, -2), new THREE.Vector3(2, 2, 2));
@@ -252,6 +257,7 @@ $("next").addEventListener("click", step);
 $("play").addEventListener("click", play);
 $("reset").addEventListener("click", reset);
 $("end").addEventListener("click", end);
+$("fit").addEventListener("click", () => live ? fitScene(live.scene) : current && frame());
 $("prev").addEventListener("click", () => current && select(Math.max(0, current.index - 1)));
 $("after").addEventListener("click", () => current && select(Math.min(examples.length - 1, current.index + 1)));
 addEventListener("keydown", (e) => {
@@ -276,31 +282,61 @@ function renderLive() {
   $("utterance").innerHTML = live.tokens.map((t) => t.type === "marker"
     ? `<span class="marker done">${esc(t.key)}</span>` : `<span class="word done">${esc(t.text)}</span>`).join(" ") || "<span class=muted>say or type something…</span>";
   $("edits").innerHTML = live.lines.map((l) => `<li class="on"><code>${esc(l)}</code></li>`).join("") || "<li class=muted>none yet</li>";
-  const log = live.scene.log;
+  const log = [...live.scene.log, ...live.rejections.map(({ line, error }) => `Rejected model edit: ${line} (${error})`)];
   $("log").innerHTML = log.length ? log.map((l) => `<li>${esc(l)}</li>`).join("") : "<li class=muted>none</li>";
   draw(live.scene);
 }
 
+function applyLiveLine(session, line) {
+  try {
+    const next = replayLiveEdit(session.before, session.lines, line);
+    session.scene = next.scene;
+    session.lines = next.lines;
+    session.tokens.push({ type: "marker", key: line.startsWith("commit ") ? "commit" : String(session.lines.length) });
+  } catch (error) {
+    session.rejections.push({ line, error: String(error.message) });
+    session.tokens.push({ type: "marker", key: "rejected" });
+  }
+}
+
 async function startLive() {
+  if (live?.poll) clearInterval(live.poll);
+  stopMic();
   stop();
   const fromExample = $("liveStart").value === "example" && current;
   const sceneLines = fromExample ? current.ex.scene_before.filter((l) => typeof l === "string") : [];
   const scene = new Scene();
   for (const l of sceneLines) scene.apply(l, "solid");
   scene.frozen = true;
-  live = { scene, tokens: [], lines: [], sent: 0, queue: Promise.resolve(), times: [] };
+  live = { scene, before: sceneLines, tokens: [], lines: [], rejections: [], sent: 0, queue: Promise.resolve(), times: [] };
+  const session = live;
   $("liveToggle").classList.add("on");
   $("live").hidden = false;
+  $("liveInput").hidden = true;
+  $("mic").hidden = true;
   $("liveInput").value = "";
   $("liveInput").focus();
   $("seed").textContent = "live";
   $("scene").innerHTML = sceneLines.map((l) => `<code>${esc(l)}</code>`).join("<br>") || "<span class=muted>empty</span>";
   try {
     const r = await api("/api/reset", { scene_before: sceneLines });
+    if (live !== session) return;
+    session.audio = !!r.audio;
+    session.id = r.session_id;
+    $("liveInput").hidden = session.audio;
+    $("mic").hidden = session.audio;
+    for (const id of ["dataset", "reset", "next", "play", "end", "prev", "after"]) $(id).disabled = true;
+    $("list").style.pointerEvents = "none";
+    $("mode").textContent = session.audio ? "Streaming audio model" : "Text model";
+    $("mode").classList.toggle("audio", session.audio);
+    $("liveToggle").textContent = "■ disconnect";
     $("liveStatus").textContent = r.audio ? "audio model ready: speak into live_mic.py" : "model ready";
-    if (r.audio) pollAudio(live);
+    if (r.audio) pollAudio(session);
+    fitScene(scene);
   } catch (e) {
-    $("liveStatus").textContent = "no model server: run data-gen/live_server.py";
+    if (live !== session) return;
+    $("mode").textContent = "Disconnected";
+    $("liveStatus").textContent = "Cannot connect to the local model server. Check its terminal and reconnect.";
   }
   renderLive();
 }
@@ -318,20 +354,20 @@ function pollAudio(session) {
     for (const ev of res.events) {
       session.tokens.push({ type: "word", text: ev.word });
       session.times.push(ev.seconds);
+      if (ev.source) session.source = ev.source;
       for (const line of ev.edits) {
-        if (line.startsWith("commit ")) {
-          session.scene.commit(line.slice(7).split(",").map((x) => x.trim()));
-          session.tokens.push({ type: "marker", key: "commit" });
-        } else {
-          session.scene.apply(line);
-          session.tokens.push({ type: "marker", key: String(session.lines.length + 1) });
-        }
-        session.lines.push(line);
+        applyLiveLine(session, line);
       }
     }
     since += res.events.length;
-    $("liveStatus").textContent = `audio model · ${since} words heard`;
+    const avgMs = 1000 * session.times.reduce((a, b) => a + b, 0) / session.times.length;
+    const source = session.source === "wav" ? "recorded audio stream" : session.source === "microphone" ? "microphone stream" : "audio stream";
+    $("liveStatus").textContent = `${source} · ${since} words · ${session.lines.length} edits · ${avgMs.toFixed(0)} ms/model step`;
+    if (!session.framed && session.scene.sceneBox()) { fitScene(session.scene); session.framed = true; }
     renderLive();
+    api("/api/rendered", { session_id: session.id, word_count: since, edit_count: session.lines.length,
+      shown_at_ms: Date.now(), rejected_edits: session.rejections,
+      warnings: [...session.scene.log, ...session.rejections.map(({ line }) => `Rejected model edit: ${line}`)] }).catch(() => {});
   }, 300);
 }
 
@@ -340,13 +376,20 @@ function stopLive() {
   live = null;
   stopMic();
   $("liveToggle").classList.remove("on");
+  $("liveToggle").textContent = "● connect model";
+  $("mode").textContent = "Saved examples";
+  $("mode").classList.remove("audio");
+  $("liveInput").hidden = false;
+  $("mic").hidden = false;
+  for (const id of ["dataset", "reset", "next", "play", "end", "prev", "after"]) $(id).disabled = false;
+  $("list").style.pointerEvents = "";
   $("live").hidden = true;
   if (current) select(current.index);
 }
 
 /** Send one word to the model, apply what it returns. Words are queued so their order is kept. */
 function feed(word) {
-  if (!live || !word) return;
+  if (!live || live.audio || !word) return;
   const session = live;
   session.queue = session.queue.then(async () => {
     if (live !== session) return;
@@ -355,14 +398,7 @@ function feed(word) {
       const { edits, seconds } = await api("/api/feed", { word });
       session.times.push(seconds);
       for (const line of edits) {
-        if (line.startsWith("commit ")) {
-          session.scene.commit(line.slice(7).split(",").map((x) => x.trim()));
-          session.tokens.push({ type: "marker", key: "commit" });
-        } else {
-          session.scene.apply(line);
-          session.tokens.push({ type: "marker", key: String(session.lines.length + 1) });
-        }
-        session.lines.push(line);
+        applyLiveLine(session, line);
       }
       const avg = session.times.reduce((a, b) => a + b, 0) / session.times.length;
       $("liveStatus").textContent = `${seconds.toFixed(2)} s for "${word}" · avg ${avg.toFixed(2)} s/word`;
