@@ -1,137 +1,124 @@
-# voice-cad
+# TrouVADour
 
-Talk to your Mac and watch a part take shape while you speak.
-Fully local, English, no CAD skills needed. The result can be 3D printed.
+An experimental English speech-to-3D system: listen to incoming audio, predict small scene
+edits, and display tentative objects, corrections and commits in Three.js. The research goal
+is to build a useful scene **while the speaker is still talking**.
 
-## The idea: simultaneous speech-to-CAD
+The acoustic pipeline and local training artifacts exist. **Streaming quality after the
+10 November 2026 runtime fixes remains unverified:** no new real-model acceptance take has
+been completed. The current output is a constrained scene language, rendered as meshes;
+the earlier CadQuery/STL experiments are historical prototypes.
 
-One end-to-end model listens to the audio stream and **decides by itself
-when a shape is certain enough to build**, the way a simultaneous interpreter
-decides when to start translating.
+## How it works
 
-Stable words don't mean stable geometry:
-
-```
-"…two five mil holes…"     → words stable, but how far apart? not decidable yet
-"…No, make it sixty wide." → stable words that REWRITE an earlier edit
-```
-
-So the commit decision lives in the **CAD decoder**, not in the ASR.
-
-## Architecture
-
-```
-mic 16 kHz
-  │
-  ▼
-FastConformer, cache-aware streaming (FROZEN, English)
-  │  80 ms frames · lookahead 480 or 1040 ms · past frames never change
-  │  runs in PyTorch on the Mac GPU (MPS): ~18 ms per chunk
-  ├──────────────► CTC head → text (side channel: debugging, word timestamps,
-  │                                  cascade baseline)
-  ▼
-MLP projector (TRAINED), stack 2 frames → 6.25 Hz
-  │  per-frame MLP, keeps time alignment (needed for read/write decisions)
-  ▼
-Qwen3-4B (LoRA; MLX at inference)
-  │  new frames appended to the KV cache, nothing recomputed
-  │  at each chunk, emits one of:
-  │    + edit          → GHOST geometry (tentative)
-  │    <wait>          → listen for more
-  │    commit / revise → ghost becomes SOLID, or is replaced
-  ▼
-CadQuery → 3D view
+```text
+Microphone / progressively replayed WAV, mono 16 kHz
+  → frozen FastConformer encoder (PyTorch/MPS, 480 ms lookahead)
+  → 512-dimensional acoustic frames, every 80 ms
+  → trained MLP projector, stacking two frames per vector
+  → Qwen3-4B Instruct, 4-bit MLX base + trained LoRA
+  → incremental scene edits / <wait> / revise / commit
+  → scene interpreter → Three.js viewer
 ```
 
-Edits are short (~15 tokens) instead of full programs (~300 tokens), so
-each decision stays well under a second:
+FastConformer's CTC head estimates word boundaries and supplies readable debugging labels.
+**Transcript text is not passed into the acoustic decoder.** At each boundary, the decoder
+receives the new projected audio, the initial scene and its previous responses. CTC timing
+still influences segmentation; it is not a verified acoustic word-end annotation.
 
-```
-+ hole(d=5, at=(-12, 0))
-~ plate.width = 60
-```
+The [edit language](data-gen/spec_v0.3.md) describes primitives, houses, trees, groups,
+repeats and spatial relationships. For example:
 
-## Training data
-
-The decoder must learn **when** to write, so examples interleave audio and
-edits in time:
-
-```
-[audio 0–1.2 s] <wait> [audio 1.2–2.0 s] + plate(40, 20, 5) [audio 2.0–3.1 s] <wait> …
+```text
++ house1: house color=yellow
+revise house1.color=blue
+commit house1
 ```
 
-How to build them:
-1. Text descriptions + edit sequences (from the CadQuery datasets below).
-2. Audio from text with macOS `say` (43 English voices, free, offline);
-   too clean to be the only source, but a free first batch.
-3. Word timestamps from the FastConformer CTC head (forced alignment) →
-   place each edit right after the words that justify it.
+The viewer renders tentative geometry transparently, highlights revisions and makes committed
+objects solid. Live predictions are replayed on a candidate scene; crashing, cyclic or
+unparseable edits are rejected and recorded without replacing them with authored geometry.
 
-## Target setup
+## Three ways to inspect it
 
-| Part         | Choice                                                  |
-|--------------|---------------------------------------------------------|
-| Machine      | MacBook Pro M5 Pro, 24 GB (runs everything locally)     |
-| Language     | English only                                            |
-| Encoder      | `nvidia/stt_en_fastconformer_hybrid_large_streaming_multi` (frozen, 115M), PyTorch on MPS |
-| Fusion       | MLP projector (trained)                                 |
-| LLM          | Qwen3-4B, LoRA                                          |
-| CAD kernel   | CadQuery (Python 3.12)                                  |
-| Training     | rented GPU (1 × L40S/A100/H100)                         |
-| Baselines    | cascade (CTC text → LLM) and Claude API                 |
-
-## Resources found on Hugging Face
-
-| What | Repo | Note |
+| Mode | What happens | What it establishes |
 |---|---|---|
-| Streaming encoder | `nvidia/stt_en_fastconformer_hybrid_large_streaming_multi` | cache-aware, NeMo |
-| Benchmark | `drwahl/cadqueryeval` | 25 text→part tasks, with a leaderboard |
-| Existing fine-tune | `yuvit-batra/qwen2.5-coder-7b-cadquery-mlx-4bit` | 7B, MLX, full programs |
-| Existing fine-tune | `Axilotal/cadquery-qwen2.5-7b-v5.3-hardened` | 7B, full programs |
-| CadQuery programs | `filapro/cad-recode-v1.5` | ~1M programs, code only, no text |
-| Text → CadQuery | `OmarK211/text-to-cadquery-v1` | 1–10k pairs |
-| Edit pairs | `AI4Manufacturing/cadquery_edit_training` | gated |
+| Saved examples | The viewer plays stored gold edits or stored predictions. | Inspectable outputs; no model inference. |
+| Recorded audio through the model | A WAV is read progressively through the encoder and decoder, using runtime CTC boundaries. | A repeatable acoustic streaming diagnostic. |
+| Live microphone | Newly captured speech follows the same acoustic path. | A separate test of real speech, timing and robustness. |
 
-Most CAD datasets are **non-commercial** (cc-by-nc): fine for a demo, not for
-a product. Data quality not checked yet.
+The audio server hides the browser text/speech-recognition controls, which belong to a
+separate text-model experiment. Label recordings by the mode actually used.
 
-## Status
+## Run locally
 
-Full details, numbers and decision log: **[docs/JOURNAL.md](docs/JOURNAL.md)**.
+The current runtime targets an Apple Silicon Mac, with Python 3.12+, `uv`, `ffmpeg`, and a
+WebGL-capable browser. NeMo explicitly uses MPS; the decoder uses MLX. Linux/GPU portability
+has not been verified for this checkout.
 
-- [x] **CadQuery works on the Mac.** `step1_test_part.py` builds a
-      40 × 20 × 5 mm plate with two 5 mm holes. Valid solid, volume exactly as
-      expected (3803.65 mm³), exported to `test_part.stl`.
-- [x] **Streaming encoder works on the Mac.** `encoder-test/encoder_streaming_test.py`.
-      On the Mac GPU (MPS): ~17–20 ms per chunk, real time at every lookahead
-      (CPU: ~300 ms, too slow). Streamed frames equal a full pass (cos 1.0000
-      for lookahead ≥ 80 ms). Numbers transcribed correctly, but "twenty, five"
-      became "twenty five" (the pause is lost in text). One synthetic sentence
-      only.
-- [ ] **LLM speed on the Mac.** `step2_speed_test.py` written, not run yet.
+For saved-example playback, serve the repository root:
 
-## Files
-
-```
-voice-cad/
-├── README.md                    this overview
-├── docs/JOURNAL.md              full record: decisions, results, mistakes
-├── step1_test_part.py           CadQuery test (done)
-├── test_part.stl                its output
-├── step2_speed_test.py          LLM speed test (not run yet)
-├── main.py                      uv scaffold, unused
-└── encoder-test/                separate env (NeMo + torch)
-    ├── encoder_streaming_test.py   streaming encoder test (done)
-    ├── test_sentence.wav           9.3 s test sentence (macOS voice)
-    └── results/                    raw output of each run (<date>_<device>.txt)
+```bash
+python3 -m http.server 8765 --bind 127.0.0.1
 ```
 
-## Open questions
+Open <http://127.0.0.1:8765/viewer/>. Three.js is loaded from a CDN, so this viewer needs
+network access unless those browser resources are already cached. This server runs no model.
 
-- Exact edit format, including how `commit` / `revise` are written.
-- Read/write policy: learned only from the interleaved data, or with a fixed
-  minimum delay (wait-k style)?
-- Real LLM speed on this Mac (tokens/s), which sets the model size.
-- Lookahead: 480 ms is real time with margin but misses the first word;
-  1040 ms gets it right.
-- Do the audio frames keep the "twenty, five" pause that the text loses?
+For the model path, create the two environments from their checked-in dependency files:
+
+```bash
+uv sync
+uv sync --project encoder-test
+```
+
+**A fresh clone does not contain everything needed for inference.** It also needs the cached
+FastConformer and `mlx-community/Qwen3-4B-Instruct-2507-4bit` base weights, plus the local
+`adapters/audio-build/adapters.safetensors` and `projector.safetensors`. These trained weights
+are git-ignored; no published adapter download is provided here. Recorded diagnostics also
+require the ignored WAV files under `data/audio/eleven_v3/`. Dependency installation does
+not restore these artifacts.
+
+With those existing artifacts available, start the decoder from the repository root:
+
+```bash
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+  .venv/bin/python audio-bridge/live_server_audio.py
+```
+
+Open the viewer, click **connect model**, then start the microphone client in another terminal:
+
+```bash
+PYTORCH_ENABLE_MPS_FALLBACK=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+  encoder-test/.venv/bin/python audio-bridge/live_mic.py
+```
+
+Stop the client before resetting the scene. The [recording checklist](docs/TONIGHT_DEMO.md)
+contains progressive WAV commands, fixed diagnostic inputs and acceptance criteria. A
+successful streaming take needs a valid edit and viewer application before speech ends,
+followed by a visual check of the actual scene.
+
+## Evidence and limitations
+
+The latest runtime fixes address acoustic segment slicing, NeMo timestamp indexing, EOF
+flushing, stale sessions and unsafe scene predictions. CPU checks report **14 Python tests
+with one optional NeMo test skipped**, plus **5 passing JavaScript tests**. The installed
+NeMo boundary suite separately passed all nine tests using synthetic CPU logits, without
+loading an ASR model. These checks establish bookkeeping and failure handling, not voice
+recognition or scene quality.
+
+The historical [audio runbook](audio-bridge/RUNBOOK.md) records roughly 22% final-scene F1;
+it is not a result for the repaired live path. The [journal](docs/JOURNAL.md) preserves earlier
+experiments, estimates and proposals.
+
+Training uses teacher-generated scene instructions and ElevenLabs speech. Structural validation
+does not independently establish semantic labels. Most test source-dialogue families also
+occur in training, and all synthetic test voices occur in training. Live microphone quality
+and unseen-dialogue generalization remain open. The [synthetic-data audit](docs/SYNTHETIC_DATA_AUDIT_2026-11-10.md)
+documents the findings, proposed evaluation changes and supporting research sources.
+
+Client/server JSONL traces live under ignored `data/runs/live/`. The
+[trace summary tool](audio-bridge/summarize_live.py) separates input time, wall time, model
+results, rejected edits and viewer acknowledgements. Its optional `--wandb-offline` output
+stores aggregate metrics locally. A viewer acknowledgement does not prove correct pixels or
+meaning. This runtime update was checked without training or launching a cloud job.
