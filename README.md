@@ -7,7 +7,9 @@ is to build a useful scene **while the speaker is still talking**.
 The acoustic pipeline and local training artifacts exist. **Real-model checks on 10 November
 2026 confirmed geometry appeared before audio ended on three recorded-English inputs**;
 none of their final scenes fully matched the request. A controlled diagnostic identified a
-training/live boundary mismatch on one case. See the [verification report](docs/STREAMING_VERIFICATION_2026-11-10.md).
+training/live boundary mismatch on one case. Follow-up calibration and a small supervised
+adaptation have not fixed those scenes. See the [baseline verification](docs/STREAMING_VERIFICATION_2026-11-10.md)
+and [alignment/adaptation results](docs/ALIGNMENT_VERIFICATION_2026-11-10.md).
 The output is a constrained scene language rendered as meshes; the earlier CadQuery/STL
 experiments are historical prototypes. Live-human microphone quality remains unverified.
 
@@ -40,6 +42,10 @@ commit house1
 The viewer renders tentative geometry transparently, highlights revisions and makes committed
 objects solid. Live predictions are replayed on a candidate scene; crashing, cyclic or
 unparseable edits are rejected and recorded without replacing them with authored geometry.
+Atmospheric lighting and two bundled [Kenney Nature Kit](https://kenney.nl/assets/nature-kit)
+tree skins improve presentation. Their original [CC0 license](viewer/environment-assets/kenney/License.txt)
+is included; the large experimental asset collection is not needed. These skins apply only
+to requested tree objects and do not supply missing model predictions.
 
 ## Three ways to inspect it
 
@@ -103,7 +109,7 @@ followed by a visual check of the actual scene.
 ## Evidence and limitations
 
 The latest runtime fixes address acoustic segment slicing, NeMo timestamp indexing, EOF
-flushing, stale sessions and unsafe scene predictions. CPU checks report **16 Python tests
+flushing, stale sessions and unsafe scene predictions. CPU checks report **57 Python tests
 with one optional NeMo test skipped**, plus **5 passing JavaScript tests**. The installed
 NeMo boundary suite separately passed all nine tests using synthetic CPU logits, without
 loading an ASR model. These checks establish bookkeeping and failure handling, not voice
@@ -124,4 +130,8 @@ Client/server JSONL traces live under ignored `data/runs/live/`. The
 [trace summary tool](audio-bridge/summarize_live.py) separates input time, wall time, model
 results, rejected edits and viewer acknowledgements. Its optional `--wandb-offline` output
 stores aggregate metrics locally. A viewer acknowledgement does not prove correct pixels or
-meaning. This runtime update was checked without training or launching a cloud job.
+meaning. Optional `--speech-end SECONDS` applies an independently supplied reference deadline
+for evaluation, excluding padded WAV silence; it never changes live inference. The
+[evaluation plan](docs/STREAMING_EVALUATION.md) separates measured telemetry, manual scene
+checks and proposed semantic metrics. Local adaptation experiments preserve the original
+weights, and no paid cloud job was launched.

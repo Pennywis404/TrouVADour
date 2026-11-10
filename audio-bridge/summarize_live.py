@@ -3,6 +3,8 @@
 Only elapsed wall time since client source.start establishes whether an edit
 arrived before a WAV finished. captured_s alone is never evidence of low lag.
 Viewer acknowledgements establish application, not pixel/semantic correctness.
+An optional independently supplied reference speech endpoint adds a separate
+offline deadline; it never changes WAV-duration evidence or runtime behavior.
 """
 import argparse
 from datetime import datetime
@@ -56,9 +58,14 @@ def load_jsonl(path):
     return rows, errors
 
 
-def summarize(client, server, audio_duration=None):
+def summarize(client, server, audio_duration=None, speech_end=None):
     if audio_duration is not None and (not finite(audio_duration) or audio_duration <= 0):
         raise ValueError("audio duration must be a finite positive number")
+    if speech_end is not None:
+        if not finite(speech_end) or speech_end < 0:
+            raise ValueError("reference speech end must be a finite nonnegative number")
+        if audio_duration is not None and speech_end > audio_duration:
+            raise ValueError("reference speech end cannot exceed audio duration")
     starts = [r for r in client if name(r) == "source.start"]
     start = starts[0] if len(starts) == 1 else None
     start_epoch = epoch(start) if start else None
@@ -69,6 +76,8 @@ def summarize(client, server, audio_duration=None):
         missing.append("Client source.end is absent; completion is unconfirmed.")
     if audio_duration is None:
         missing.append("Audio duration is unknown; pre-utterance-end claims are unavailable.")
+    if speech_end is None:
+        missing.append("Reference speech end is unspecified; reference-speech-end timing is unknown.")
 
     def payload(row):
         return row.get("result", {}) if isinstance(row.get("result"), dict) else row
@@ -113,6 +122,10 @@ def summarize(client, server, audio_duration=None):
     if audio_duration is not None and start is not None and all(t is not None and t >= 0 for t in edit_times) and results:
         pre_rows = sum(t < audio_duration for t in edit_times)
         pre_operations = sum(len(payload(r)["edits"]) for r, t in zip(edit_rows, edit_times) if t < audio_duration)
+    pre_speech_rows = pre_speech_operations = None
+    if speech_end is not None and start is not None and all(t is not None and t >= 0 for t in edit_times) and results:
+        pre_speech_rows = sum(t < speech_end for t in edit_times)
+        pre_speech_operations = sum(len(payload(r)["edits"]) for r, t in zip(edit_rows, edit_times) if t < speech_end)
 
     acks = [r for r in server_take if name(r) == "viewer.applied"]
     edit_acks = [r for r in acks if finite(r.get("edit_count")) and r["edit_count"] > 0]
@@ -132,6 +145,19 @@ def summarize(client, server, audio_duration=None):
                       if finite(row.get("shown_at_ms")) and start_epoch is not None
                       and row["shown_at_ms"] / 1000 >= start_epoch]
     first_geometry = min(geometry_times) if geometry_times else None
+    # A pre-existing scene in an all-wait take must not count as an early edit
+    # render. Keep the older raw WAV-geometry evidence unchanged above.
+    reference_geometry_acks = [row for row in geometry_acks if finite(row.get("edit_count"))
+                               and row["edit_count"] > 0] if edit_rows else []
+    reference_geometry_times = [(row["shown_at_ms"] / 1000 - start_epoch) for row in reference_geometry_acks
+                                if finite(row.get("shown_at_ms")) and start_epoch is not None
+                                and row["shown_at_ms"] / 1000 >= start_epoch]
+    first_reference_geometry = min(reference_geometry_times) if reference_geometry_times else None
+
+    def reference_ack_count(rows, times):
+        if speech_end is None or start is None or not rows or len(times) != len(rows):
+            return None
+        return sum(t < speech_end for t in times)
     warnings = [w for r in acks for w in (r.get("warnings") or [])]
     errors = [r for r in client + server_take if name(r) in ("model.error", "source.error", "viewer.error")]
     durations = [payload(r).get("seconds") for r in results]
@@ -147,6 +173,7 @@ def summarize(client, server, audio_duration=None):
         "encoder_models": encoder_names,
         "session_ids": sorted(matched_ids or {r.get("session_id") for r in server_take if r.get("session_id")}),
         "audio_duration_s": audio_duration,
+        "reference_speech_end_s": speech_end,
         "counts": {"model_requests": len(requests), "model_results": len(results),
                    "wait_results": sum(not payload(r).get("edits") for r in results),
                    "edit_results": len(edit_rows), "edit_operations": sum(len(payload(r)["edits"]) for r in edit_rows),
@@ -167,9 +194,17 @@ def summarize(client, server, audio_duration=None):
             "model_edit_before_audio_end": pre_rows > 0 if pre_rows is not None else None,
             "viewer_edit_ack_before_audio_end": first_ack < audio_duration if first_ack is not None and audio_duration is not None else None,
             "renderer_geometry_before_audio_end": first_geometry < audio_duration if first_geometry is not None and audio_duration is not None else None,
+            "pre_reference_speech_end_edit_results": pre_speech_rows,
+            "pre_reference_speech_end_edit_operations": pre_speech_operations,
+            "model_edit_before_reference_speech_end": pre_speech_rows > 0 if pre_speech_rows is not None else None,
+            "pre_reference_speech_end_viewer_edit_acknowledgements": reference_ack_count(edit_acks, ack_times),
+            "viewer_edit_ack_before_reference_speech_end": first_ack < speech_end if first_ack is not None and speech_end is not None else None,
+            "pre_reference_speech_end_renderer_geometry_acknowledgements": reference_ack_count(reference_geometry_acks, reference_geometry_times),
+            "renderer_geometry_before_reference_speech_end": first_reference_geometry < speech_end if first_reference_geometry is not None and speech_end is not None else None,
             "render_status": "geometry_submitted_to_three_renderer" if geometry_acks else "edit_application_acknowledged" if edit_acks else "unknown",
             "pixel_and_semantic_correctness": "unverified",
             "method": "Wall elapsed since client source.start; captured_s never establishes pre-end timing. Viewer uses shown_at_ms on the same local clock.",
+            "reference_speech_end_method": "Independently supplied offline evaluation deadline in seconds since client source.start. A TTS annotation may only approximate the end of voicing. Reference geometry evidence requires an edit-bearing take and an edit acknowledgement with rendered geometry; raw geometry does not establish correct geometry or scene semantics.",
         },
         "end_reasons": [r.get("reason") for r in client if name(r) == "source.end"],
         "error_events": [{k: r[k] for k in ("event", "eventName", "error", "message") if k in r} for r in errors],
@@ -207,12 +242,14 @@ def main():
     parser.add_argument("--client", type=Path, required=True)
     parser.add_argument("--server", type=Path)
     parser.add_argument("--audio-duration", type=float)
+    parser.add_argument("--speech-end", type=float,
+                        help="independently supplied reference speech endpoint, seconds since source.start; offline evaluation only")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--wandb-offline", action="store_true", help="optional local aggregate logging; no sync")
     args = parser.parse_args()
     client, client_errors = load_jsonl(args.client)
     server, server_errors = load_jsonl(args.server)
-    report = summarize(client, server, args.audio_duration)
+    report = summarize(client, server, args.audio_duration, args.speech_end)
     report["trace_parse_errors"] = client_errors + server_errors
     if report["trace_parse_errors"]:
         report["missing_evidence"].append("Malformed trace lines were skipped; counts may be incomplete.")
