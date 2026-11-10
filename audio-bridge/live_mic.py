@@ -40,6 +40,7 @@ def main():
     parser.add_argument("--server", default="http://127.0.0.1:8765")
     parser.add_argument("--trace-jsonl", "--events-jsonl", dest="trace_jsonl", type=Path)
     parser.add_argument("--boundary-policy", type=Path, help="frozen TRAIN/VALID-calibrated timing policy; no reference timestamps at runtime")
+    parser.add_argument("--frames-npy", type=Path, help="optional local encoder-feature capture for cached/online parity diagnostics")
     args = parser.parse_args()
     policy = load_policy(args.boundary_policy) if args.boundary_policy else None
     source = "wav" if args.wav else "microphone"
@@ -212,6 +213,13 @@ def main():
     finally:
         mic.terminate()
         mic.wait(timeout=5)
+        if args.frames_npy and frames:
+            args.frames_npy.parent.mkdir(parents=True, exist_ok=True)
+            captured_frames = torch.cat(frames, dim=-1)[0].T.float().cpu().numpy().astype(np.float16)
+            with args.frames_npy.open("wb") as output:
+                np.save(output, captured_frames, allow_pickle=False)
+            trace("encoder.features_saved", file=str(args.frames_npy.resolve()), shape=list(captured_frames.shape),
+                  sha256=hashlib.sha256(args.frames_npy.read_bytes()).hexdigest())
         trace_file.close()
 
 
