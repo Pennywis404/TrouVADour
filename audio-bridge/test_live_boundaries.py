@@ -3,9 +3,22 @@ import unittest
 import importlib.util
 
 from live_boundaries import plan_segments
+from boundary_calibration import BoundaryPolicy
 
 
 class BoundaryTests(unittest.TestCase):
+    def test_frozen_policy_changes_only_boundaries_and_keeps_cursor_monotone(self):
+        words = [{"word": "a", "start_offset": 0, "end_offset": 5},
+                 {"word": "house", "start_offset": 5, "end_offset": 9},
+                 {"word": "please", "start_offset": 9, "end_offset": 12}]
+        policy = BoundaryPolicy(coefficients=(-0.32, 0, 0, 0), candidate="constant")
+        got = plan_segments(words, 0, 0, 16, final=True, policy=policy)
+        self.assertEqual([(x.word, x.frame_start, x.frame_end) for x in got],
+                         [("a", 0, 2), ("house", 2, 6), ("please", 6, 10)])
+        raw = plan_segments(words, 0, 0, 16, final=True)
+        identity = plan_segments(words, 0, 0, 16, final=True, policy=BoundaryPolicy())
+        self.assertEqual(raw, identity)
+
     def test_chunk_with_many_words_does_not_give_all_frames_to_first(self):
         words = [{"word": w, "end_offset": t} for w, t in [("a", 3), ("yellow", 7), ("house", 12), ("please", 15)]]
         got = plan_segments(words, 0, 0, 18)

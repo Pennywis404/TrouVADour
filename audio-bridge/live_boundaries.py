@@ -1,6 +1,7 @@
 """CTC boundary bookkeeping. Words label boundaries; the model receives acoustic frames."""
 from dataclasses import dataclass
 import math
+from boundary_calibration import corrected_end_s, projector_frame_end
 
 
 @dataclass(frozen=True)
@@ -12,7 +13,7 @@ class WordSegment:
     frame_end: int
 
 
-def plan_segments(words, sent_words, sent_frames, available_frames, *, final=False, frame_s=0.08):
+def plan_segments(words, sent_words, sent_frames, available_frames, *, final=False, frame_s=0.08, policy=None):
     """Partition frames using NeMo CTC last-token spikes on the 160 ms grid.
 
     The unfinished last CTC word waits for a successor, a pause, or EOF. Two
@@ -32,10 +33,13 @@ def plan_segments(words, sent_words, sent_frames, available_frames, *, final=Fal
         if not math.isfinite(end) or end < 0:
             raise ValueError("CTC word end must be a finite, nonnegative frame offset")
         exclusive_end = end + 1
-        requested = max(cursor, math.ceil(exclusive_end / 2) * 2)
+        estimated_end_s = (exclusive_end * frame_s if policy is None else
+                           corrected_end_s(entry, index, final and index == len(words) - 1, policy))
+        requested = max(cursor, math.ceil(exclusive_end / 2) * 2 if policy is None else
+                        projector_frame_end(estimated_end_s, frame_s))
         if requested > available and not final:
             break  # wait for the second frame of the projector pair
         boundary = min(available, requested)
-        segments.append(WordSegment(index, str(entry["word"]), exclusive_end * frame_s, cursor, boundary))
+        segments.append(WordSegment(index, str(entry["word"]), estimated_end_s, cursor, boundary))
         cursor = boundary
     return segments

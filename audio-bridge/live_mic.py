@@ -9,6 +9,7 @@ FastConformer frames, never transcript text or dataset/gold alignments.
 import argparse
 import base64
 import copy
+import hashlib
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -23,6 +24,7 @@ import nemo.collections.asr as nemo_asr
 from omegaconf import OmegaConf
 
 from live_boundaries import plan_segments
+from boundary_calibration import load_policy
 
 MODEL = "nvidia/stt_en_fastconformer_hybrid_large_streaming_multi"
 DEVICE, RIGHT, SR = "mps", 6, 16000
@@ -37,7 +39,9 @@ def main():
     parser.add_argument("wav", nargs="?", help="replay this WAV progressively, at its original pace")
     parser.add_argument("--server", default="http://127.0.0.1:8765")
     parser.add_argument("--trace-jsonl", "--events-jsonl", dest="trace_jsonl", type=Path)
+    parser.add_argument("--boundary-policy", type=Path, help="frozen TRAIN/VALID-calibrated timing policy; no reference timestamps at runtime")
     args = parser.parse_args()
+    policy = load_policy(args.boundary_policy) if args.boundary_policy else None
     source = "wav" if args.wav else "microphone"
     trace_path = args.trace_jsonl or ROOT / "data/runs/live" / f"client-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.jsonl"
     trace_path.parent.mkdir(parents=True, exist_ok=True)
@@ -138,10 +142,11 @@ def main():
         if not frames:
             return
         all_frames = torch.cat(frames, dim=-1)[0].T.float().cpu().numpy().astype(np.float16)
-        for segment in plan_segments(words, sent_words, sent_frames, len(all_frames), final=final, frame_s=frame_s):
+        for segment in plan_segments(words, sent_words, sent_frames, len(all_frames), final=final, frame_s=frame_s, policy=policy):
             new = all_frames[segment.frame_start:segment.frame_end]
             metadata = {"session_id": session_id, "source": source, "audio_end_s": segment.audio_end_s, "captured_s": len(audio) / SR,
                         "frame_start": segment.frame_start, "frame_end": segment.frame_end, "word_index": segment.index}
+            metadata["raw_ctc_end_s"] = (float(words[segment.index]["end_offset"]) + 1) * frame_s
             trace("model.request", word=segment.word, n=len(new), **metadata)
             t0 = time.monotonic()
             result = post("/api/frames", {"frames": base64.b64encode(new.tobytes()).decode(), "n": len(new),
@@ -171,7 +176,9 @@ def main():
     input_spec = ["-re", "-i", args.wav] if args.wav else ["-f", "avfoundation", "-i", ":0"]
     mic = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", *input_spec, "-ac", "1", "-ar", str(SR), "-f", "s16le", "-"], stdout=subprocess.PIPE)
     trace("source.start", file=str(Path(args.wav).resolve()) if args.wav else None, model=MODEL,
-          session_id=session_id, normalize=str(preprocessing.normalize), lookahead_s=RIGHT * frame_s, frame_s=frame_s)
+          session_id=session_id, normalize=str(preprocessing.normalize), lookahead_s=RIGHT * frame_s, frame_s=frame_s,
+          boundary_policy={"candidate": policy.candidate, "sha256": hashlib.sha256(args.boundary_policy.read_bytes()).hexdigest()}
+          if policy else {"candidate": "raw"})
     print(f"lookahead {RIGHT * 80} ms | {source} | trace {trace_path}\n", flush=True)
     reason = "eof"
     try:

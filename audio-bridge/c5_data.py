@@ -12,6 +12,7 @@ Usage (from the project root): .venv/bin/python audio-bridge/c5_data.py     # ch
 """
 import json
 import math
+from numbers import Integral
 import re
 import sys
 from pathlib import Path
@@ -45,8 +46,68 @@ def word_end_times(meta):
     return out
 
 
-def build(key, split_entry):
+def validate_boundary_entry(key, split_entry, entry, n_frames):
+    """Validate offline TRAIN/VALID partitions against the original split entry."""
+    if split_entry["split"] not in ("train", "valid"):
+        raise ValueError("Boundary adaptation accepts only original TRAIN/VALID examples")
+    if entry.get("key") != key or entry.get("split") != split_entry["split"]:
+        raise ValueError(f"Boundary key/split does not match the original split: {key}")
+    if (isinstance(n_frames, bool) or not isinstance(n_frames, Integral) or n_frames < 0
+            or isinstance(entry.get("n_frames"), bool) or not isinstance(entry.get("n_frames"), Integral)
+            or entry.get("n_frames") != n_frames):
+        raise ValueError(f"Boundary frame count does not match cached features: {key}")
+    words = entry.get("words")
+    if (not isinstance(words, list) or not all(isinstance(word, dict) for word in words)
+            or [word.get("word") for word in words] != split_entry["words"]):
+        raise ValueError(f"Boundary words do not exactly match the original words: {key}")
+    cursor, available = 0, n_frames // 2 * 2
+    for index, word in enumerate(words):
+        start, end = word.get("selected_frame_start"), word.get("selected_frame_end")
+        if any(isinstance(value, bool) or not isinstance(value, Integral) for value in (start, end)):
+            raise ValueError(f"Boundary offsets must be integer encoder frames: {key}/{index}")
+        if start % 2 or end % 2 or start != cursor or not start <= end <= available:
+            raise ValueError(f"Boundary frames must be even, contiguous and within available pairs: {key}/{index}")
+        if "index" in word and word["index"] != index:
+            raise ValueError(f"Boundary word index is inconsistent: {key}/{index}")
+        cursor = end
+    return entry
+
+
+def load_boundary_manifest(path, splits=None):
+    """Read only an explicit TRAIN/VALID subset; never trust replacement labels."""
+    if splits is None:
+        splits = json.loads((ROOT / "data/audio/splits.json").read_text())
+    payload = json.loads(Path(path).read_text())
+    if (not isinstance(payload, dict) or isinstance(payload.get("schema_version"), bool)
+            or not isinstance(payload.get("schema_version"), Integral)
+            or payload.get("schema_version") != 1 or payload.get("frame_s") != 0.08
+            or isinstance(payload.get("stack"), bool) or not isinstance(payload.get("stack"), Integral)
+            or payload.get("stack") != 2
+            or not isinstance(payload.get("examples"), list)):
+        raise ValueError("Expected a version-1 paired boundary manifest on the 80ms/stack-2 grid")
+    entries = {}
+    for entry in payload["examples"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("key"), str):
+            raise ValueError("Boundary manifest entries require an audio key")
+        key = entry["key"]
+        if key in entries or key not in splits:
+            raise ValueError(f"Duplicate or unknown boundary manifest key: {key}")
+        # This check precedes opening any feature file or source example.
+        if splits[key]["split"] not in ("train", "valid"):
+            raise ValueError(f"TEST/unused keys are forbidden in an adaptation manifest: {key}")
+        shape = np.load(FRAMES / f"{key}.npy", mmap_mode="r", allow_pickle=False).shape
+        if len(shape) != 2 or shape[1] != 512:
+            raise ValueError(f"Expected cached features with shape (T, 512): {key}")
+        entries[key] = validate_boundary_entry(key, splits[key], entry, int(shape[0]))
+    if not entries:
+        raise ValueError("Boundary manifest contains no TRAIN/VALID examples")
+    return entries
+
+
+def build(key, split_entry, boundary_entry=None):
     """{scene, segments: [(word, end_s, v0, v1, answer)], n_vectors} for one example."""
+    if boundary_entry is not None and split_entry["split"] not in ("train", "valid"):
+        raise ValueError("Boundary adaptation accepts only original TRAIN/VALID examples")
     ex = split_entry["example"]
     meta = json.loads((AUDIO / f"{key}.json").read_text())
     timed = word_end_times(meta)
@@ -60,12 +121,28 @@ def build(key, split_entry):
         segments.append((word, end, v0, v1, " ; ".join(edits) if edits else "<wait>"))
         v0 = v1
     scene = "<scene>\n" + "".join(f"{l}\n" for l in ex["scene_before"] if isinstance(l, str)) + "</scene>\n"
+    if boundary_entry is not None:
+        # Only the acoustic partitions change. Teacher targets, scene and word
+        # timestamps continue to come from the original source data.
+        n_frames = int(np.load(FRAMES / f"{key}.npy", mmap_mode="r").shape[0])
+        validate_boundary_entry(key, split_entry, boundary_entry, n_frames)
+        if [word["word"] for word in boundary_entry["words"]] != [segment[0] for segment in segments]:
+            raise ValueError(f"Boundary words do not match source teacher words: {key}")
+        segments = [(word, end, replacement["selected_frame_start"] // 2,
+                     replacement["selected_frame_end"] // 2, answer)
+                    for (word, end, _, _, answer), replacement in zip(segments, boundary_entry["words"])]
     return {"scene": scene, "segments": segments, "n_vectors": n_vec}
 
 
-def load_split(split):
+def load_split(split, boundaries_json=None):
     splits = json.loads((ROOT / "data/audio/splits.json").read_text())
-    return [(k, build(k, v)) for k, v in splits.items() if v["split"] == split]
+    if boundaries_json is None:
+        return [(k, build(k, v)) for k, v in splits.items() if v["split"] == split]
+    if split not in ("train", "valid"):
+        raise ValueError("Boundary manifests may load only TRAIN or VALID")
+    boundaries = load_boundary_manifest(boundaries_json, splits)
+    return [(key, build(key, splits[key], entry)) for key, entry in boundaries.items()
+            if splits[key]["split"] == split]
 
 
 if __name__ == "__main__":
