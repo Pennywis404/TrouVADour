@@ -49,6 +49,10 @@ and exact command matching.
 
 ## How it works
 
+The ML idea I'm exploring is **incremental audio-to-scene generation**. As speech
+arrives, the model decides whether to wait, add something, update an existing object
+or commit a change. The goal is to make useful decisions before the sentence is finished.
+
 ```text
 Microphone or progressively replayed WAV
   → frozen FastConformer encoder
@@ -58,9 +62,18 @@ Microphone or progressively replayed WAV
   → Three.js
 ```
 
+I keep the speech encoder and the base language-model weights frozen. A small learned
+MLP projector maps speech features into the language model's embedding space, and LoRA
+adapters learn the scene-editing behavior. I train the projector and adapters together
+with supervised examples pairing synthetic speech with incremental scene edits.
+
 The decoder receives acoustic embeddings, the starting scene and its previous responses.
-The encoder's CTC head supplies word boundaries and readable trace labels. The output is a
-[small scene language](data-gen/spec_v0.3.md) with primitives, houses, trees and spatial relations.
+The encoder's CTC head (Connectionist Temporal Classification) supplies estimated word
+boundaries and readable trace labels. Those boundaries determine which new audio frames
+reach the decoder at each step.
+
+The model predicts a [small scene language](data-gen/spec_v0.3.md) with primitives, houses,
+trees and spatial relations. Three.js turns those commands into geometry.
 
 ## Try it locally
 
