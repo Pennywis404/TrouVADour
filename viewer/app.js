@@ -59,11 +59,14 @@ function resize() {
 }
 addEventListener("resize", resize);
 let renderedFrame = 0;
+let lastRenderedObjects = 0;
 const pendingRenderEvidence = [];
 renderer.setAnimationLoop(() => {
   controls.update();
   renderer.render(scene, camera);
   renderedFrame += 1;
+  lastRenderedObjects = world.children.length;
+  updateTelemetry();
   for (const evidence of pendingRenderEvidence.splice(0)) {
     if (live !== evidence.session) continue;
     const { session, ...details } = evidence;
@@ -193,8 +196,14 @@ function fitScene(sceneModel) {
     : new THREE.Box3(new THREE.Vector3(-2, 0, -2), new THREE.Vector3(2, 2, 2));
   const size = Math.max(4, box.getSize(new THREE.Vector3()).length());
   const c = box.getCenter(new THREE.Vector3());
+  const dockFraction = Math.min(0.5, $("bar").offsetHeight / Math.max(1, canvas.parentElement.clientHeight));
+  const portrait = camera.aspect < 0.9;
+  const framingMargin = portrait ? Math.max(1.4, 0.85 / (1 - dockFraction)) : 1;
   controls.target.copy(c);
-  camera.position.set(c.x + size * 0.9, c.y + size * 0.7, c.z + size * 1.1);
+  // Looking slightly below the model raises it into the area above the floating dock.
+  if (portrait) controls.target.y -= size * dockFraction * 0.4;
+  camera.position.set(c.x + size * 0.9 * framingMargin,
+    c.y + size * 0.7 * framingMargin, c.z + size * 1.1 * framingMargin);
 }
 
 // ---------- UI ----------
@@ -266,7 +275,14 @@ async function loadDataset(name) {
   $("count").textContent = `${examples.length} examples`;
   $("list").innerHTML = examples.map((ex, i) =>
     `<li data-i="${i}"><span class="num">${i + 1}</span>${esc(ex.utterance.replace(/‹[^›]*›/g, "").replace(/\s+/g, " ").trim())}</li>`).join("");
-  $("list").querySelectorAll("li[data-i]").forEach((li) => li.addEventListener("click", () => select(+li.dataset.i)));
+  $("list").querySelectorAll("li[data-i]").forEach((li) => {
+    li.tabIndex = 0;
+    li.setAttribute("role", "button");
+    li.addEventListener("click", () => select(+li.dataset.i));
+    li.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); select(+li.dataset.i); }
+    });
+  });
   if (examples.length) select(0);
 }
 
@@ -280,7 +296,7 @@ $("fit").addEventListener("click", () => live ? fitScene(live.scene) : current &
 $("prev").addEventListener("click", () => current && select(Math.max(0, current.index - 1)));
 $("after").addEventListener("click", () => current && select(Math.min(examples.length - 1, current.index + 1)));
 addEventListener("keydown", (e) => {
-  if (!current || e.target.tagName === "SELECT" || e.target.tagName === "INPUT" || live) return;
+  if (!current || e.target.closest("select,input,button,a,textarea,[contenteditable]") || live) return;
   if (e.key === "ArrowRight") step();
   else if (e.key === " ") { e.preventDefault(); play(); }
   else if (e.key === "ArrowDown") select(Math.min(examples.length - 1, current.index + 1));
@@ -290,6 +306,65 @@ addEventListener("keydown", (e) => {
 
 // ---------- live mode: words go to the trained model (data-gen/live_server.py) ----------
 let live = null; // { scene, tokens: [{type, text|key}], sent: number, queue: Promise }
+let telemetrySignature = "";
+
+// Only observed model results and completed renderer calls populate this HUD.
+function updateTelemetry() {
+  const modelScene = live?.scene ?? current?.player.scene;
+  const lastSeconds = live?.times.at(-1);
+  const lastMilliseconds = Number.isFinite(lastSeconds) ? Math.round(lastSeconds * 1000) : null;
+  const datasetName = $("dataset").value;
+  const source = live ? live.source === "wav" ? "Recorded audio · WAV"
+    : live.source === "microphone" ? "Microphone audio"
+    : live.audio ? "Acoustic model session" : live.id ? "Text model session" : "Connecting…"
+    : datasetName.includes("gold") ? "Reference scene replay"
+    : datasetName.includes("predicted") ? "Saved model prediction" : "Saved example replay";
+  const input = !live ? "Not streaming" : live.connectionFailed ? "Connection unavailable"
+    : live.pollFailed ? "Waiting for server response"
+    : !live.id ? "Connecting to model"
+    : live.source === "wav" ? "WAV events received"
+    : live.source === "microphone" ? "Microphone events received"
+    : live.audio ? live.times.length ? "Audio events received" : "Awaiting an audio stream"
+    : $("mic").classList.contains("on") ? "Browser speech → text" : "Typed words";
+  const warningCount = modelScene?.log.length ?? 0;
+  const rejectedCount = live?.rejections.length ?? 0;
+  const editCount = live ? live.lines.length : current?.player.applied.length ?? 0;
+  const badge = live ? live.connectionFailed ? "OFFLINE" : live.id ? "CONNECTED" : "CONNECTING" : "REPLAY";
+  const signature = JSON.stringify([source, input, lastMilliseconds, lastRenderedObjects,
+    editCount, warningCount, rejectedCount, badge]);
+  if (signature === telemetrySignature) return;
+  telemetrySignature = signature;
+  $("telemetrySource").textContent = source;
+  $("telemetryInput").textContent = input;
+  $("telemetryInference").innerHTML = `${lastMilliseconds ?? "—"}<small> ms</small>`;
+  $("telemetryObjects").textContent = lastRenderedObjects;
+  $("telemetryEditLabel").textContent = live ? "Accepted edits" : "Applied markers";
+  $("telemetryEdits").textContent = editCount;
+  $("telemetryWarnings").textContent = warningCount;
+  $("telemetryRejected").textContent = rejectedCount;
+  $("telemetryWarnings").classList.toggle("has-warning", warningCount > 0);
+  $("telemetryRejected").classList.toggle("has-warning", rejectedCount > 0);
+  $("sessionBadge").textContent = badge;
+  $("sessionBadge").classList.toggle("live", !!live?.id && !live.connectionFailed);
+}
+
+for (const [buttonId, panelId] of [["libraryToggle", "libraryPanel"], ["inspectorToggle", "info"]]) {
+  $(buttonId).addEventListener("click", () => {
+    const opening = $(panelId).hidden;
+    for (const [otherButton, otherPanel] of [["libraryToggle", "libraryPanel"], ["inspectorToggle", "info"]]) {
+      $(otherPanel).hidden = true;
+      $(otherButton).setAttribute("aria-expanded", "false");
+    }
+    $(panelId).hidden = !opening;
+    $(buttonId).setAttribute("aria-expanded", String(opening));
+  });
+}
+addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  for (const [button, panel] of [["libraryToggle", "libraryPanel"], ["inspectorToggle", "info"]]) {
+    if (!$(panel).hidden) { $(panel).hidden = true; $(button).setAttribute("aria-expanded", "false"); $(button).focus(); }
+  }
+});
 
 async function api(path, body) {
   const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -349,11 +424,12 @@ async function startLive() {
     $("mode").textContent = session.audio ? "Streaming audio model" : "Text model";
     $("mode").classList.toggle("audio", session.audio);
     $("liveToggle").textContent = "■ disconnect";
-    $("liveStatus").textContent = r.audio ? "audio model ready: speak into live_mic.py" : "model ready";
+    $("liveStatus").textContent = r.audio ? "Audio model connected · waiting for a WAV or microphone stream" : "Text model connected · enter your request";
     if (r.audio) pollAudio(session);
     fitScene(scene);
   } catch (e) {
     if (live !== session) return;
+    session.connectionFailed = true;
     $("mode").textContent = "Disconnected";
     $("liveStatus").textContent = "Cannot connect to the local model server. Check its terminal and reconnect.";
   }
@@ -369,6 +445,7 @@ function pollAudio(session) {
     session.polling = true;
     const res = await fetch(`/api/events?since=${since}`).then((x) => x.json()).catch(() => null);
     session.polling = false;
+    session.pollFailed = !res;
     if (!res || !res.events.length || live !== session) return;
     for (const ev of res.events) {
       session.tokens.push({ type: "word", text: ev.word });
@@ -473,6 +550,11 @@ $("mic").addEventListener("click", () => {
 });
 
 resize();
+if (typeof ResizeObserver !== "undefined") {
+  new ResizeObserver(() => {
+    document.documentElement.style.setProperty("--dock-height", `${$("bar").offsetHeight}px`);
+  }).observe($("bar"));
+}
 $("liveToggle").disabled = true;
 visualEnvironment = await loadEnvironment({ renderer, scene, ground, sun });
 $("liveToggle").disabled = false;

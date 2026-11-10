@@ -1,0 +1,828 @@
+:root {
+  color-scheme:light;
+  --ink:#252c2a;
+  --muted:#69736d;
+  --paper:#faf8f3;
+  --line:#dde2d8;
+  --accent:#e9573e;
+  --moss:#365b48;
+  --panel:rgba(255,255,251,.94);
+  font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  color:var(--ink);
+  font-size:14px
+}
+* {
+  box-sizing:border-box
+}
+body {
+  margin:0;
+  height:100dvh;
+  overflow:hidden;
+  background:var(--paper)
+}
+button,select,input {
+  font:inherit;
+  color:inherit
+}
+button,select {
+  cursor:pointer
+}
+button {
+  border:1px solid transparent;
+  border-radius:10px;
+  background:transparent;
+  padding:10px 13px;
+  transition:background .15s,border-color .15s,transform .15s;
+  white-space:nowrap
+}
+button:hover {
+  background:#e9eee5;
+  border-color:#ccd7cb
+}
+button:active {
+  transform:translateY(1px)
+}
+button:disabled {
+  opacity:.4;
+  cursor:default
+}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible {
+  outline:3px solid #bf4a30;
+  outline-offset:3px
+}
+button[aria-expanded=true] {
+  background:#e6ede4;
+  color:var(--moss)
+}
+[hidden] {
+  display:none!important
+}
+a {
+  color:inherit
+}
+select,input {
+  border:1px solid var(--line);
+  border-radius:9px;
+  padding:9px 11px;
+  background:#fff;
+  min-width:0
+}
+select {
+  max-width:100%
+}
+.app-header {
+  position:absolute;
+  top:24px;
+  left:28px;
+  right:318px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:22px;
+  z-index:30
+}
+.brand {
+  display:flex;
+  align-items:center;
+  gap:11px;
+  text-decoration:none;
+  font-size:20px;
+  letter-spacing:-.7px;
+  font-weight:720
+}
+.brand-mark {
+  display:grid;
+  place-items:center;
+  width:44px;
+  height:44px;
+  border-radius:14px;
+  background:var(--ink);
+  color:#fff;
+  font-size:31px;
+  font-weight:500;
+  padding-bottom:7px;
+  box-shadow:0 3px 8px #21302818
+}
+.brand small {
+  display:block;
+  font-size:10px;
+  font-weight:500;
+  letter-spacing:.5px;
+  color:#3d5142;
+  margin-top:2px
+}
+.app-header nav {
+  display:flex;
+  align-items:center;
+  gap:3px;
+  padding:3px;
+  border:1px solid #ffffff80;
+  background:var(--panel);
+  border-radius:13px;
+  box-shadow:0 4px 24px #1a302010
+}
+.app-header nav button {
+  padding:8px 12px;
+  font-size:12px
+}
+#mode {
+  font-size:10px;
+  color:var(--moss);
+  padding:6px 9px;
+  border-left:1px solid var(--line);
+  white-space:nowrap
+}
+#mode.audio {
+  color:#13754b
+}
+main,#view {
+  position:absolute;
+  inset:0
+}
+#view {
+  isolation:isolate
+}
+canvas {
+  display:block;
+  width:100%;
+  height:100%;
+  touch-action:none
+}
+.scene-label {
+  position:absolute;
+  top:104px;
+  left:30px;
+  font-size:12px;
+  color:#344c3b;
+  display:flex;
+  gap:8px;
+  align-items:center
+}
+.live-dot {
+  width:6px;
+  height:6px;
+  background:#527454;
+  border-radius:50%;
+  box-shadow:0 0 0 4px #ffffff30
+}
+.scene-label-sub {
+  font-size:8px;
+  letter-spacing:1.3px;
+  color:#4f6552;
+  border-left:1px solid #5c745440;
+  padding-left:10px;
+  margin-left:4px
+}
+#telemetry {
+  position:absolute;
+  top:24px;
+  right:24px;
+  width:266px;
+  padding:18px 18px 12px;
+  border:1px solid #ffffffb8;
+  background:var(--panel);
+  backdrop-filter:blur(18px);
+  border-radius:19px;
+  box-shadow:0 8px 30px #25362312
+}
+.telemetry-heading {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  font-size:8px;
+  letter-spacing:1.7px;
+  font-weight:700;
+  color:var(--muted)
+}
+#sessionBadge {
+  letter-spacing:.6px;
+  font-size:8px;
+  border-radius:5px;
+  padding:4px 6px;
+  background:#e9ede5;
+  color:var(--moss)
+}
+#sessionBadge.live {
+  background:#e2f2e8;
+  color:#1a6c42
+}
+#telemetrySource {
+  font-size:16px;
+  letter-spacing:-.4px;
+  margin:11px 0 14px;
+  font-weight:650
+}
+#telemetry dl {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:14px 12px;
+  margin:0
+}
+#telemetry dt {
+  color:var(--muted);
+  font-size:10px;
+  margin-bottom:4px
+}
+#telemetry dd {
+  margin:0;
+  font:500 20px/1.15 ui-monospace,SFMono-Regular,Menlo,monospace;
+  letter-spacing:-1px
+}
+#telemetry dd small {
+  font:11px system-ui;
+  letter-spacing:0;
+  color:var(--muted)
+}
+#telemetry .input-metric {
+  grid-column:1/-1;
+  border-bottom:1px solid var(--line);
+  padding-bottom:11px
+}
+#telemetry .input-metric dd {
+  font:11px/1.4 system-ui;
+  letter-spacing:0;
+  color:#40594a
+}
+#telemetry .inference-metric {
+  grid-column:1/-1
+}
+#telemetry .inference-metric dd {
+  font-size:30px
+}
+#telemetry .has-warning {
+  color:#b1462f
+}
+.telemetry-note {
+  font-size:9px;
+  line-height:1.5;
+  color:var(--muted);
+  margin:12px 0 0;
+  border-top:1px solid var(--line);
+  padding-top:9px
+}
+#legend {
+  position:absolute;
+  bottom:220px;
+  left:30px;
+  display:flex;
+  gap:14px;
+  font-size:9px;
+  color:#2f4935
+}
+.legend-item {
+  display:flex;
+  align-items:center;
+  gap:5px
+}
+.sw {
+  display:inline-block;
+  width:6px;
+  height:6px;
+  border-radius:50%
+}
+.ghost {
+  background:#648bda
+}
+.revised {
+  background:#d2783c
+}
+.solid {
+  background:#60694e
+}
+.fit-button {
+  position:absolute;
+  bottom:220px;
+  right:26px;
+  background:var(--panel);
+  border:1px solid #ffffff80;
+  box-shadow:0 3px 15px #243c2610;
+  font-size:12px
+}
+.fit-button:first-letter {
+  font-size:18px
+}
+#bar {
+  position:absolute;
+  bottom:24px;
+  left:50%;
+  transform:translateX(-50%);
+  width:min(860px,calc(100% - 56px));
+  padding:19px 22px 15px;
+  background:var(--panel);
+  backdrop-filter:blur(20px);
+  border:1px solid #ffffffb8;
+  border-radius:21px;
+  box-shadow:0 14px 48px #20332220;
+  z-index:25
+}
+.caption-heading {
+  display:flex;
+  justify-content:space-between;
+  gap:10px;
+  align-items:center
+}
+.eyebrow {
+  font-size:8px;
+  font-weight:700;
+  letter-spacing:2px;
+  color:var(--moss)
+}
+.caption-note {
+  font-size:10px;
+  color:var(--muted)
+}
+#utterance {
+  font-size:22px;
+  font-weight:500;
+  letter-spacing:-.55px;
+  line-height:1.65;
+  min-height:48px;
+  max-height:112px;
+  overflow:auto;
+  margin:9px 0 13px;
+  scrollbar-width:thin
+}
+.word {
+  color:#a0aaa0;
+  transition:color .2s
+}
+.word.done {
+  color:var(--ink)
+}
+.marker {
+  display:inline-block;
+  font:8px/1 ui-monospace,monospace;
+  letter-spacing:0;
+  padding:3px 4px;
+  border-radius:4px;
+  background:#eceee8;
+  color:#7d897b;
+  vertical-align:middle
+}
+.marker.done {
+  background:#e2eadf;
+  color:#4a6954
+}
+#controls {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  border-top:1px solid var(--line);
+  padding-top:10px
+}
+.playback-controls,.example-controls {
+  display:flex;
+  align-items:center;
+  gap:3px
+}
+.playback-controls button {
+  font-size:11px;
+  padding:8px 10px
+}
+.play-button {
+  background:#e8ede4
+}
+.example-controls {
+  margin-left:auto
+}
+.example-controls button {
+  padding:8px;
+  font-size:11px
+}
+.connect-button {
+  background:var(--accent);
+  color:#fff;
+  font-size:11px;
+  padding:10px 15px;
+  margin-left:6px;
+  box-shadow:0 3px 10px #e9573e22
+}
+.connect-button:hover {
+  background:#ce4933;
+  border-color:#ce4933
+}
+.connect-button.on {
+  background:var(--ink);
+  box-shadow:none
+}
+#live {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px;
+  margin-top:12px;
+  border-top:1px solid var(--line);
+  padding-top:12px;
+  font-size:11px
+}
+#liveInput {
+  flex:1;
+  min-width:160px
+}
+#liveStatus {
+  flex-basis:100%;
+  color:var(--muted);
+  font-size:10px;
+  overflow-wrap:anywhere
+}
+#mic.on {
+  background:var(--accent);
+  color:white
+}
+.drawer {
+  position:absolute;
+  top:88px;
+  bottom:232px;
+  z-index:35;
+  width:336px;
+  max-width:calc(100% - 40px);
+  overflow:auto;
+  background:var(--panel);
+  backdrop-filter:blur(20px);
+  border:1px solid #fff;
+  border-radius:18px;
+  box-shadow:0 15px 40px #20352220;
+  scrollbar-width:thin
+}
+.library-drawer {
+  left:24px
+}
+.inspector-drawer {
+  right:24px;
+  padding:20px
+}
+.drawer-heading {
+  padding:18px 18px 12px;
+  border-bottom:1px solid var(--line)
+}
+.inspector-drawer .drawer-heading {
+  padding:0 0 15px
+}
+.drawer h2 {
+  font-size:20px;
+  font-weight:600;
+  letter-spacing:-.6px;
+  margin:8px 0 18px
+}
+.drawer label {
+  font-size:10px;
+  color:var(--muted);
+  display:block;
+  margin:0 0 6px
+}
+.drawer select {
+  width:100%;
+  font-size:10px
+}
+#count {
+  font-size:10px;
+  color:var(--muted);
+  margin:9px 0 0
+}
+#list {
+  list-style:none;
+  margin:0;
+  padding:6px
+}
+#list li {
+  padding:12px;
+  border-radius:9px;
+  cursor:pointer;
+  font-size:11px;
+  line-height:1.6;
+  border:1px solid transparent
+}
+#list li:hover {
+  background:#edf0e9
+}
+#list li.sel {
+  background:#e6eddf;
+  border-color:#d3dfca
+}
+.num {
+  font:9px ui-monospace,monospace;
+  color:#7b8874;
+  margin-right:8px
+}
+.drawer h3 {
+  font-size:9px;
+  text-transform:uppercase;
+  letter-spacing:1.3px;
+  color:var(--muted);
+  margin:20px 0 8px
+}
+#seed {
+  font-size:12px;
+  line-height:1.7
+}
+.muted {
+  color:var(--muted)
+}
+code {
+  font:10px/1.7 ui-monospace,monospace;
+  overflow-wrap:anywhere
+}
+#edits {
+  list-style:none;
+  padding:0;
+  margin:0
+}
+#edits li {
+  padding:6px;
+  border-radius:5px;
+  color:var(--muted)
+}
+#edits li.on {
+  background:#e8eee2;
+  color:var(--ink)
+}
+#errors,#log {
+  padding-left:17px;
+  font-size:11px;
+  line-height:1.7
+}
+#errors {
+  color:#a5422c
+}
+.sr-only {
+  position:absolute;
+  width:1px;
+  height:1px;
+  padding:0;
+  margin:-1px;
+  overflow:hidden;
+  clip:rect(0,0,0,0);
+  white-space:nowrap;
+  border:0
+}
+@media(min-width:1450px) {
+  #bar {
+    width:920px;
+    bottom:30px
+  }
+  #legend,.fit-button {
+    bottom:222px
+  }
+  .app-header {
+    right:334px
+  }
+}
+@media(max-width:820px) {
+  .app-header {
+    top:16px;
+    left:18px;
+    right:18px
+  }
+  .brand {
+    font-size:17px
+  }
+  .brand-mark {
+    width:38px;
+    height:38px;
+    font-size:28px;
+    border-radius:12px
+  }
+  .brand small {
+    font-size:8px
+  }
+  .app-header nav button {
+    font-size:10px;
+    padding:7px 9px
+  }
+  #mode {
+    display:none
+  }
+  #telemetry {
+    top:82px;
+    right:16px;
+    width:212px;
+    padding:14px;
+    border-radius:15px
+  }
+  #telemetrySource {
+    font-size:13px;
+    margin:9px 0 10px
+  }
+  #telemetry dl {
+    gap:10px
+  }
+  #telemetry .inference-metric {
+    grid-column:auto
+  }
+  #telemetry .inference-metric dd {
+    font-size:22px
+  }
+  #telemetry dd {
+    font-size:20px
+  }
+  #telemetry .input-metric {
+    padding-bottom:8px
+  }
+  #telemetry dt {
+    font-size:9px
+  }
+  .telemetry-note {
+    font-size:8px;
+    margin-top:9px
+  }
+  .telemetry-heading {
+    font-size:7px;
+    letter-spacing:1px
+  }
+  #sessionBadge {
+    font-size:7px
+  }
+  .scene-label {
+    top:90px;
+    left:20px;
+    max-width:170px;
+    font-size:10px;
+    line-height:1.6;
+    flex-wrap:wrap
+  }
+  .scene-label-sub {
+    margin:0 0 0 14px;
+    padding:0;
+    border:0;
+    font-size:7px
+  }
+  #bar {
+    width:calc(100% - 32px);
+    bottom:16px;
+    padding:16px 17px 12px;
+    border-radius:18px
+  }
+  #utterance {
+    font-size:19px;
+    line-height:1.7;
+    max-height:96px;
+    margin:8px 0 10px
+  }
+  .caption-note {
+    font-size:9px
+  }
+  .eyebrow {
+    font-size:7px;
+    letter-spacing:1.5px
+  }
+  .playback-controls button {
+    font-size:10px;
+    padding:8px
+  }
+  .connect-button {
+    font-size:10px;
+    padding:10px 12px;
+    margin-left:auto
+  }
+  .example-controls {
+    display:none
+  }
+  #legend {
+    left:20px;
+    bottom:213px;
+    gap:11px;
+    font-size:8px
+  }
+  .fit-button {
+    right:18px;
+    bottom:211px;
+    padding:8px;
+    font-size:10px
+  }
+  .drawer {
+    top:73px;
+    bottom:220px;
+    max-width:calc(100% - 32px)
+  }
+  .library-drawer {
+    left:16px
+  }
+  .inspector-drawer {
+    right:16px
+  }
+}
+@media(max-width:440px) {
+  .brand small {
+    display:none
+  }
+  .app-header {
+    left:12px;
+    right:12px
+  }
+  .brand {
+    font-size:15px;
+    gap:7px
+  }
+  .app-header nav button {
+    padding:7px
+  }
+  #telemetry {
+    width:184px;
+    right:12px
+  }
+  .scene-label {
+    left:14px;
+    max-width:125px
+  }
+  .caption-note {
+    display:none
+  }
+  #bar {
+    width:calc(100% - 24px);
+    padding:13px
+  }
+  #utterance {
+    font-size:17px
+  }
+  .playback-controls button {
+    padding:7px;
+    font-size:9px
+  }
+  #end {
+    display:none
+  }
+  .connect-button {
+    font-size:9px;
+    padding:9px
+  }
+  #legend {
+    left:16px;
+    bottom:204px
+  }
+  .fit-button {
+    right:14px;
+    bottom:202px
+  }
+  .fit-button span {
+    display:none
+  }
+}
+@media(prefers-reduced-motion:reduce) {
+  * {
+    transition:none!important
+  }
+}
+/* Keep scene affordances above the caption as live controls or long utterances expand it. */
+#legend,.fit-button {
+  bottom:calc(var(--dock-height,180px) + var(--dock-bottom,24px) + 14px)
+}
+.drawer {
+  bottom:calc(var(--dock-height,180px) + var(--dock-bottom,24px) + 18px)
+}
+@media(min-width:1450px) {
+  :root {
+    --dock-bottom:30px
+  }
+}
+@media(max-width:820px) {
+  :root {
+    --dock-bottom:16px
+  }
+}
+@media (max-width: 820px) {
+  #telemetry {
+    padding: 12px 14px;
+  }
+  #telemetrySource {
+    margin: 8px 0 10px;
+  }
+  #telemetry dl {
+    gap: 7px 12px;
+  }
+  #telemetry .input-metric {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 6px;
+  }
+  #telemetry .input-metric dt {
+    margin-bottom: 0;
+  }
+  #telemetry .input-metric dd {
+    font-size: 10px;
+    text-align: right;
+  }
+  #telemetry .inference-metric dd {
+    font-size: 20px;
+  }
+  #telemetry dl > div:last-child {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-top: 1px solid var(--line);
+    padding-top: 6px;
+  }
+  #telemetry dl > div:last-child dt {
+    margin: 0;
+  }
+  #telemetry dl > div:last-child dd {
+    font-size: 12px;
+  }
+  .telemetry-note {
+    margin-top: 8px;
+    padding-top: 7px;
+    line-height: 1.4;
+  }
+}
